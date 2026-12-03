@@ -36,6 +36,8 @@ object AppPreferences {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    fun adFreePassStore(context: Context) = AdFreePassStore(prefs(context))
+
     fun load(context: Context): AppSettings {
         val prefs = prefs(context)
         val defaults = AppSettings()

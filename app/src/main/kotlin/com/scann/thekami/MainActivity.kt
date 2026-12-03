@@ -45,7 +45,7 @@ import com.scann.thekami.ui.components.NavTab
 import com.scann.thekami.ui.components.rememberSystemAnimationsDisabled
 import com.scann.thekami.ui.components.RatingPromptDialog
 import com.scann.thekami.ui.screens.AboutScreen
-import com.scann.thekami.ui.screens.RemoveAdsScreen
+import com.scann.thekami.ui.screens.RemoveAdsRoute
 import com.scann.thekami.ui.screens.ThemeScreen
 import com.scann.thekami.ui.screens.GeneratorScreen
 import com.scann.thekami.ui.screens.ResultScreen
@@ -452,7 +452,7 @@ fun ScannApp(
                         exit = overlayExit
                     ) {
                         OverlayLayer(backProgress = { backProgress }) {
-                            RemoveAdsScreen(onBack = { overlay = Overlay.None })
+                            RemoveAdsRoute(onBack = { overlay = Overlay.None })
                         }
                     }
                 }

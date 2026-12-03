@@ -7,25 +7,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.scann.thekami.R
-
-private data class PassOption(val days: Int, val requiredAds: Int)
-
-private val PassOptions = listOf(
-    PassOption(days = 3, requiredAds = 3),
-    PassOption(days = 7, requiredAds = 7),
-    PassOption(days = 14, requiredAds = 12)
-)
+import com.scann.thekami.model.AdFreePass
+import com.scann.thekami.model.PassPlan
+import com.scann.thekami.util.AppPreferences
+import kotlinx.coroutines.delay
 
 /**
- * Phase 1: UI only. [activeRemaining] being non-null switches to the active state
- * (for example "6 days 4 hours"). [progressFor] and [onPassSelected] are placeholders
- * for the reward logic, and [actionsEnabled] keeps the buttons disabled until then.
+ * Remove Ads screen. A non-null [activeRemaining] (for example "6 days 4 hours") shows the
+ * active state; [progressFor] supplies the saved progress of each plan. [actionsEnabled]
+ * stays false until rewarded ads are connected (Phase 3).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,7 +78,7 @@ fun RemoveAdsScreen(
             )
             Spacer(modifier = Modifier.height(16.dp))
 
-            PassOptions.forEach { option ->
+            AdFreePass.plans.forEach { option ->
                 PassOptionCard(
                     option = option,
                     isActive = isActive,
@@ -131,7 +128,7 @@ private fun StatusHeader(activeRemaining: String?) {
 
 @Composable
 private fun PassOptionCard(
-    option: PassOption,
+    option: PassPlan,
     isActive: Boolean,
     watchedAds: Int,
     enabled: Boolean,
@@ -175,4 +172,37 @@ private fun PassOptionCard(
             }
         }
     }
+}
+
+/** Connects [RemoveAdsScreen] to the saved pass state; refreshes whenever storage changes. */
+@Composable
+fun RemoveAdsRoute(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember { AppPreferences.adFreePassStore(context) }
+    var state by remember { mutableStateOf(store.load()) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    DisposableEffect(store) {
+        val stop = store.observe { state = store.load() }
+        state = store.load()
+        onDispose(stop)
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            val remaining = state.remainingMillis(now)
+            delay(if (remaining > 0) remaining.coerceIn(1_000L, 30_000L) else 60_000L)
+        }
+    }
+
+    RemoveAdsScreen(
+        onBack = onBack,
+        activeRemaining = if (state.isActive(now)) {
+            AdFreePass.formatRemaining(state.remainingMillis(now))
+        } else {
+            null
+        },
+        progressFor = { days -> state.progressFor(days) }
+    )
 }
