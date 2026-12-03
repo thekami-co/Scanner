@@ -62,7 +62,9 @@ fun SettingsScreen(
     onAboutClick: () -> Unit,
     settings: AppSettings,
     onSettingsChange: (AppSettings) -> Unit,
-    onThemeClick: () -> Unit
+    onThemeClick: () -> Unit,
+    onRemoveAdsClick: () -> Unit,
+    removeAdsSubtitle: String = "Enjoy Scann without interruptions"
 ) {
     val context = LocalContext.current
     var createNotificationEnabled by remember {
@@ -146,6 +148,14 @@ fun SettingsScreen(
                 subtitle = "Tab transitions and scan animations",
                 checked = settings.animations,
                 onCheckedChange = { onSettingsChange(settings.copy(animations = it)) }
+            )
+
+            SectionLabel("Ads")
+            SettingsRow(
+                iconRes = R.drawable.hgi_check_circle,
+                title = "Remove Ads",
+                subtitle = removeAdsSubtitle,
+                onClick = onRemoveAdsClick
             )
 
             SectionLabel("About")
