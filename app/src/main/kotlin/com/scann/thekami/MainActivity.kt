@@ -1,6 +1,7 @@
 package com.scann.thekami
 
 import android.content.Intent
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
@@ -44,12 +45,14 @@ import com.scann.thekami.ui.components.NavTab
 import com.scann.thekami.ui.components.rememberSystemAnimationsDisabled
 import com.scann.thekami.ui.components.RatingPromptDialog
 import com.scann.thekami.ui.screens.AboutScreen
+import com.scann.thekami.ui.screens.RemoveAdsRoute
 import com.scann.thekami.ui.screens.ThemeScreen
 import com.scann.thekami.ui.screens.GeneratorScreen
 import com.scann.thekami.ui.screens.ResultScreen
 import com.scann.thekami.ui.screens.ScannerScreen
 import com.scann.thekami.ui.screens.SettingsScreen
 import com.scann.thekami.ui.theme.ScannTheme
+import com.scann.thekami.util.AdManager
 import com.scann.thekami.util.AppPreferences
 import com.scann.thekami.util.Haptics
 import com.scann.thekami.util.NotificationController
@@ -65,6 +68,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        AdManager.start(this, isFreshLaunch = savedInstanceState == null)
         pendingDeepLinkTab = if (savedInstanceState == null) resolveDeepLinkTab(intent) else null
         setContent {
             ScannApp(
@@ -94,6 +98,7 @@ private sealed class Overlay {
     object None : Overlay()
     object About : Overlay()
     object Theme : Overlay()
+    object RemoveAds : Overlay()
     data class Result(val scanResult: ScanResult) : Overlay()
 }
 
@@ -109,6 +114,7 @@ private val overlaySaver = Saver<Overlay, Bundle>(
                 Overlay.None -> putString("overlay", "none")
                 Overlay.About -> putString("overlay", "about")
                 Overlay.Theme -> putString("overlay", "theme")
+                Overlay.RemoveAds -> putString("overlay", "remove_ads")
                 is Overlay.Result -> {
                     putString("overlay", "result")
                     putString("raw", overlay.scanResult.rawValue)
@@ -177,6 +183,7 @@ private val overlaySaver = Saver<Overlay, Bundle>(
         when (saved.getString("overlay")) {
             "about" -> Overlay.About
             "theme" -> Overlay.Theme
+            "remove_ads" -> Overlay.RemoveAds
             "result" -> {
                 val type = when (saved.getString("type")) {
                     "url" -> ScanResultType.Url(saved.getString("value").orEmpty())
@@ -260,9 +267,13 @@ fun ScannApp(
     LaunchedEffect(overlay) {
         val closedResult = previousOverlay is Overlay.Result && overlay is Overlay.None
         previousOverlay = overlay
-        if (closedResult && AppPreferences.shouldShowRatingPrompt(context)) {
-            delay(600)
-            showRatingPrompt = true
+        if (closedResult) {
+            (context as? Activity)?.let { AdManager.onScanResultClosed(it) }
+            // Never stack the rating prompt on top of an ad.
+            if (!AdManager.adShownThisSession && AppPreferences.shouldShowRatingPrompt(context)) {
+                delay(600)
+                showRatingPrompt = true
+            }
         }
     }
 
@@ -355,7 +366,8 @@ fun ScannApp(
                             onAboutClick = { overlay = Overlay.About },
                             settings = settings,
                             onSettingsChange = { applySettings(it) },
-                            onThemeClick = { overlay = Overlay.Theme }
+                            onThemeClick = { overlay = Overlay.Theme },
+                            onRemoveAdsClick = { overlay = Overlay.RemoveAds }
                         )
                     }
 
@@ -428,6 +440,19 @@ fun ScannApp(
                                 onSettingsChange = { applySettings(it) },
                                 onBack = { overlay = Overlay.None }
                             )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = overlay is Overlay.RemoveAds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(2f),
+                        enter = overlayEnter,
+                        exit = overlayExit
+                    ) {
+                        OverlayLayer(backProgress = { backProgress }) {
+                            RemoveAdsRoute(onBack = { overlay = Overlay.None })
                         }
                     }
                 }
