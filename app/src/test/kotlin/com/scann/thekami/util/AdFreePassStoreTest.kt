@@ -96,7 +96,7 @@ class AdFreePassStoreTest {
 }
 
 /** Minimal in-memory SharedPreferences, so storage can be tested without Android. */
-private class FakePrefs : SharedPreferences {
+internal class FakePrefs : SharedPreferences {
     private val values = HashMap<String, Any?>()
     private val listeners = mutableListOf<SharedPreferences.OnSharedPreferenceChangeListener>()
 

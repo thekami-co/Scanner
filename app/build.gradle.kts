@@ -55,12 +55,14 @@ android {
             manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
             buildConfigField("String", "ADMOB_APP_OPEN_ID", "\"ca-app-pub-3940256099942544/9257395921\"")
             buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
+            buildConfigField("String", "ADMOB_REWARDED_ID", "\"ca-app-pub-3940256099942544/5224354917\"")
         }
         release {
             isMinifyEnabled = true
             manifestPlaceholders["admobAppId"] = "ca-app-pub-4015145068033513~7229239399"
             buildConfigField("String", "ADMOB_APP_OPEN_ID", "\"ca-app-pub-4015145068033513/5159353444\"")
             buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-4015145068033513/6329624024\"")
+            buildConfigField("String", "ADMOB_REWARDED_ID", "\"ca-app-pub-4015145068033513/5023441868\"")
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

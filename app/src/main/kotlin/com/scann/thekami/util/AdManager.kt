@@ -65,6 +65,13 @@ object AdManager {
 
     private fun within(last: Long, now: Long, gap: Long) = last in 1..now && now - last < gap
 
+    /** True while an ad-free pass is active: no normal ad is loaded or shown. */
+    private fun passActive(app: Context): Boolean = AppPreferences.adFreePassStore(app).isAdFree()
+
+    /** True once consent allows ads and the Mobile Ads SDK is initialized. */
+    val adsReady: Boolean
+        get() = adsInitialized.get()
+
     // ---------------------------------------------------------------- start
 
     /** Call once from MainActivity.onCreate on a fresh launch (not on recreation). */
@@ -125,6 +132,7 @@ object AdManager {
     // ------------------------------------------------------------- app open
 
     private fun maybeShowAppOpen(activity: Activity, app: Context) {
+        if (passActive(app)) { note(app, "app open skipped: ad-free pass"); return }
         val now = System.currentTimeMillis()
         if (within(prefs(app).getLong(KEY_LAST_APP_OPEN, 0L), now, APP_OPEN_GAP_MS)) {
             note(app, "app open skipped: gap")
@@ -138,6 +146,7 @@ object AdManager {
             AdRequest.Builder().build(),
             object : AppOpenAd.AppOpenAdLoadCallback() {
                 override fun onAdLoaded(ad: AppOpenAd) {
+                    if (passActive(app)) return
                     val tooLate = SystemClock.elapsedRealtime() - loadStart > APP_OPEN_MAX_WAIT_MS
                     val visible = (activity as? LifecycleOwner)?.lifecycle?.currentState
                         ?.isAtLeast(Lifecycle.State.STARTED) == true
@@ -171,6 +180,7 @@ object AdManager {
     // --------------------------------------------------------- interstitial
 
     private fun loadInterstitial(app: Context) {
+        if (passActive(app)) return
         if (interstitial != null || interstitialLoading) return
         interstitialLoading = true
         InterstitialAd.load(
@@ -211,6 +221,7 @@ object AdManager {
         countAndMaybeShow(activity, KEY_GEN_COUNTER, GENS_PER_AD)
 
     private fun countAndMaybeShow(activity: Activity, key: String, perAd: Int) {
+        if (passActive(activity.applicationContext)) return
         val app = activity.applicationContext
         val p = prefs(app)
         val count = p.getInt(key, 0) + 1

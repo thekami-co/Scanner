@@ -13,6 +13,9 @@ class AdFreePassStore(private val prefs: SharedPreferences) {
 
     fun load(): AdFreePassState = synchronized(Lock) { read() }
 
+    /** True while an ad-free pass is active. Existing ads use this to stay silent. */
+    fun isAdFree(now: Long = System.currentTimeMillis()): Boolean = load().isActive(now)
+
     /** Call only after a confirmed rewarded-ad reward. Saves the new state before returning. */
     fun recordReward(days: Int, now: Long = System.currentTimeMillis()): RewardResult =
         synchronized(Lock) {

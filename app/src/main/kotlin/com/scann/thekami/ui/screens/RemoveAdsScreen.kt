@@ -1,5 +1,8 @@
 package com.scann.thekami.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,19 +13,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.scann.thekami.R
 import com.scann.thekami.model.AdFreePass
 import com.scann.thekami.model.PassPlan
 import com.scann.thekami.util.AppPreferences
+import com.scann.thekami.util.RewardedAdManager
+import com.scann.thekami.util.RewardedAdManager.Status as AdStatus
 import kotlinx.coroutines.delay
 
 /**
  * Remove Ads screen. A non-null [activeRemaining] (for example "6 days 4 hours") shows the
- * active state; [progressFor] supplies the saved progress of each plan. [actionsEnabled]
- * stays false until rewarded ads are connected (Phase 3).
+ * active state; [progressFor] supplies the saved progress of each plan. [adStatus] drives the
+ * buttons: they open an ad only when one is ready, and offer a retry when loading failed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -30,8 +35,9 @@ fun RemoveAdsScreen(
     onBack: () -> Unit,
     activeRemaining: String? = null,
     progressFor: (days: Int) -> Int = { 0 },
-    actionsEnabled: Boolean = false,
-    onPassSelected: (days: Int) -> Unit = {}
+    adStatus: AdStatus = AdStatus.Idle,
+    onWatchAd: (days: Int) -> Unit = {},
+    onRetry: () -> Unit = {}
 ) {
     val isActive = activeRemaining != null
 
@@ -76,6 +82,14 @@ fun RemoveAdsScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (adStatus == AdStatus.Failed) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "No ad is available right now. Check your connection and try again.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             Spacer(modifier = Modifier.height(16.dp))
 
             AdFreePass.plans.forEach { option ->
@@ -83,8 +97,9 @@ fun RemoveAdsScreen(
                     option = option,
                     isActive = isActive,
                     watchedAds = progressFor(option.days),
-                    enabled = actionsEnabled,
-                    onClick = { onPassSelected(option.days) }
+                    adStatus = adStatus,
+                    onWatchAd = { onWatchAd(option.days) },
+                    onRetry = onRetry
                 )
                 Spacer(modifier = Modifier.height(12.dp))
             }
@@ -131,10 +146,17 @@ private fun PassOptionCard(
     option: PassPlan,
     isActive: Boolean,
     watchedAds: Int,
-    enabled: Boolean,
-    onClick: () -> Unit
+    adStatus: AdStatus,
+    onWatchAd: () -> Unit,
+    onRetry: () -> Unit
 ) {
     val watched = watchedAds.coerceIn(0, option.requiredAds)
+    val label = when (adStatus) {
+        AdStatus.Ready -> if (isActive) "Add ${option.days} Days" else "Watch ad for ${option.days} Days"
+        AdStatus.Failed -> "Retry"
+        AdStatus.Showing -> "Opening ad…"
+        AdStatus.Idle, AdStatus.Loading -> "Loading ad…"
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -163,24 +185,25 @@ private fun PassOptionCard(
             )
             Spacer(modifier = Modifier.height(14.dp))
             Button(
-                onClick = onClick,
-                enabled = enabled,
+                onClick = if (adStatus == AdStatus.Failed) onRetry else onWatchAd,
+                enabled = adStatus == AdStatus.Ready || adStatus == AdStatus.Failed,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (isActive) "Add ${option.days} Days" else "Watch ads")
+                Text(label)
             }
         }
     }
 }
 
-/** Connects [RemoveAdsScreen] to the saved pass state; refreshes whenever storage changes. */
+/** Connects [RemoveAdsScreen] to the saved pass state and the rewarded ad; stays live. */
 @Composable
 fun RemoveAdsRoute(onBack: () -> Unit) {
     val context = LocalContext.current
     val store = remember { AppPreferences.adFreePassStore(context) }
     var state by remember { mutableStateOf(store.load()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val adStatus = RewardedAdManager.status
 
     DisposableEffect(store) {
         val stop = store.observe { state = store.load() }
@@ -196,6 +219,13 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
         }
     }
 
+    // Load when the screen opens (this also retries after an earlier failure), and again after
+    // an ad was shown. Only while this screen is visible, so no ad is loaded without need.
+    LaunchedEffect(Unit) { RewardedAdManager.load(context) }
+    LaunchedEffect(adStatus) {
+        if (adStatus == AdStatus.Idle) RewardedAdManager.load(context)
+    }
+
     RemoveAdsScreen(
         onBack = onBack,
         activeRemaining = if (state.isActive(now)) {
@@ -203,6 +233,15 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
         } else {
             null
         },
-        progressFor = { days -> state.progressFor(days) }
+        progressFor = { days -> state.progressFor(days) },
+        adStatus = adStatus,
+        onWatchAd = { days -> context.findActivity()?.let { RewardedAdManager.show(it, days) } },
+        onRetry = { RewardedAdManager.load(context) }
     )
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
