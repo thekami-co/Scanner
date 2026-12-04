@@ -21,6 +21,15 @@ import com.scann.thekami.BuildConfig
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
+ * What [AdManager.start] must do for the current process. The SDK is initialized once per
+ * process, while the App Open ad stays cold-start only. Pure, so it is unit-testable.
+ */
+internal data class AdStartDecision(val initializeSdk: Boolean, val showAppOpen: Boolean)
+
+internal fun decideAdStart(adsInitialized: Boolean, isFreshLaunch: Boolean): AdStartDecision =
+    AdStartDecision(initializeSdk = !adsInitialized, showAppOpen = isFreshLaunch)
+
+/**
  * All ad logic lives here.
  *  - App Open ad: cold start only, at most once every 2 hours.
  *  - Interstitial: after closing a scan result, every 3rd scan.
@@ -65,13 +74,24 @@ object AdManager {
 
     private fun within(last: Long, now: Long, gap: Long) = last in 1..now && now - last < gap
 
+    /** True while an ad-free pass is active: no normal ad is loaded or shown. */
+    private fun passActive(app: Context): Boolean = AppPreferences.adFreePassStore(app).isAdFree()
+
+    /** True once consent allows ads and the Mobile Ads SDK is initialized. */
+    val adsReady: Boolean
+        get() = adsInitialized.get()
+
     // ---------------------------------------------------------------- start
 
-    /** Call once from MainActivity.onCreate on a fresh launch (not on recreation). */
-    fun start(activity: Activity) {
+    /**
+     * Call from MainActivity.onCreate for every new process. [isFreshLaunch] only controls the
+     * cold-start App Open ad, so a restored Activity still initializes the SDK without an extra ad.
+     */
+    fun start(activity: Activity, isFreshLaunch: Boolean) {
         appStartElapsed = SystemClock.elapsedRealtime()
-        if (adsInitialized.get()) {
-            maybeShowAppOpen(activity, activity.applicationContext)
+        val decision = decideAdStart(adsInitialized.get(), isFreshLaunch)
+        if (!decision.initializeSdk) {
+            if (decision.showAppOpen) maybeShowAppOpen(activity, activity.applicationContext)
             return
         }
 
@@ -82,25 +102,25 @@ object AdManager {
             {
                 UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { error ->
                     if (error != null) Log.w(TAG, "Consent form: ${error.message}")
-                    if (consent.canRequestAds()) initAds(activity)
+                    if (consent.canRequestAds()) initAds(activity, decision.showAppOpen)
                 }
             },
             { error ->
                 Log.w(TAG, "Consent info: ${error.message}")
-                if (consent.canRequestAds()) initAds(activity)
+                if (consent.canRequestAds()) initAds(activity, decision.showAppOpen)
             }
         )
         // Consent already given in an earlier session: no need to wait for the network.
-        if (consent.canRequestAds()) initAds(activity)
+        if (consent.canRequestAds()) initAds(activity, decision.showAppOpen)
     }
 
-    private fun initAds(activity: Activity) {
+    private fun initAds(activity: Activity, showAppOpen: Boolean) {
         if (!adsInitialized.compareAndSet(false, true)) return
         val app = activity.applicationContext
         MobileAds.initialize(app) {
             activity.runOnUiThread {
                 loadInterstitial(app)
-                maybeShowAppOpen(activity, app)
+                if (showAppOpen) maybeShowAppOpen(activity, app)
             }
         }
     }
@@ -117,7 +137,7 @@ object AdManager {
             if (error != null) {
                 Log.w(TAG, "Privacy options: ${error.message}")
             } else if (UserMessagingPlatform.getConsentInformation(activity).canRequestAds()) {
-                initAds(activity)
+                initAds(activity, showAppOpen = true)
             }
         }
     }
@@ -125,6 +145,7 @@ object AdManager {
     // ------------------------------------------------------------- app open
 
     private fun maybeShowAppOpen(activity: Activity, app: Context) {
+        if (passActive(app)) { note(app, "app open skipped: ad-free pass"); return }
         val now = System.currentTimeMillis()
         if (within(prefs(app).getLong(KEY_LAST_APP_OPEN, 0L), now, APP_OPEN_GAP_MS)) {
             note(app, "app open skipped: gap")
@@ -138,6 +159,7 @@ object AdManager {
             AdRequest.Builder().build(),
             object : AppOpenAd.AppOpenAdLoadCallback() {
                 override fun onAdLoaded(ad: AppOpenAd) {
+                    if (passActive(app)) return
                     val tooLate = SystemClock.elapsedRealtime() - loadStart > APP_OPEN_MAX_WAIT_MS
                     val visible = (activity as? LifecycleOwner)?.lifecycle?.currentState
                         ?.isAtLeast(Lifecycle.State.STARTED) == true
@@ -171,6 +193,7 @@ object AdManager {
     // --------------------------------------------------------- interstitial
 
     private fun loadInterstitial(app: Context) {
+        if (passActive(app)) return
         if (interstitial != null || interstitialLoading) return
         interstitialLoading = true
         InterstitialAd.load(
@@ -211,6 +234,7 @@ object AdManager {
         countAndMaybeShow(activity, KEY_GEN_COUNTER, GENS_PER_AD)
 
     private fun countAndMaybeShow(activity: Activity, key: String, perAd: Int) {
+        if (passActive(activity.applicationContext)) return
         val app = activity.applicationContext
         val p = prefs(app)
         val count = p.getInt(key, 0) + 1
@@ -228,6 +252,7 @@ object AdManager {
 
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdShowedFullScreenContent() {
+                adShownThisSession = true
                 p.edit()
                     .putInt(KEY_SCAN_COUNTER, 0)
                     .putInt(KEY_GEN_COUNTER, 0)
@@ -245,7 +270,6 @@ object AdManager {
         }
         interstitial = null
         adShowing = true
-        adShownThisSession = true
         ad.show(activity)
     }
 }
