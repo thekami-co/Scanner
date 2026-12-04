@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) AdManager.start(this)
+        AdManager.start(this, isFreshLaunch = savedInstanceState == null)
         pendingDeepLinkTab = if (savedInstanceState == null) resolveDeepLinkTab(intent) else null
         setContent {
             ScannApp(

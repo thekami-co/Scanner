@@ -71,6 +71,21 @@ object AdFreePass {
         }
     }
 
+    /**
+     * Display form of [formatRemaining] that rounds up to the next minute. A freshly earned
+     * pass is a few milliseconds short of its full duration, so flooring would show a 3-day
+     * pass as "2 days 23 hours".
+     */
+    fun formatRemainingForDisplay(millis: Long): String = formatRemaining(roundUpToMinute(millis))
+
+    private fun roundUpToMinute(millis: Long): Long {
+        if (millis <= 0L) return 0L
+        val remainder = millis % MINUTE_MILLIS
+        if (remainder == 0L) return millis
+        val add = MINUTE_MILLIS - remainder
+        return if (millis > Long.MAX_VALUE - add) Long.MAX_VALUE else millis + add
+    }
+
     private fun unit(count: Long, name: String): String = if (count == 1L) "$count $name" else "$count ${name}s"
 
     private fun saturatedAdd(a: Long, b: Long): Long = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b

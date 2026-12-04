@@ -21,6 +21,15 @@ import com.scann.thekami.BuildConfig
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
+ * What [AdManager.start] must do for the current process. The SDK is initialized once per
+ * process, while the App Open ad stays cold-start only. Pure, so it is unit-testable.
+ */
+internal data class AdStartDecision(val initializeSdk: Boolean, val showAppOpen: Boolean)
+
+internal fun decideAdStart(adsInitialized: Boolean, isFreshLaunch: Boolean): AdStartDecision =
+    AdStartDecision(initializeSdk = !adsInitialized, showAppOpen = isFreshLaunch)
+
+/**
  * All ad logic lives here.
  *  - App Open ad: cold start only, at most once every 2 hours.
  *  - Interstitial: after closing a scan result, every 3rd scan.
@@ -74,11 +83,15 @@ object AdManager {
 
     // ---------------------------------------------------------------- start
 
-    /** Call once from MainActivity.onCreate on a fresh launch (not on recreation). */
-    fun start(activity: Activity) {
+    /**
+     * Call from MainActivity.onCreate for every new process. [isFreshLaunch] only controls the
+     * cold-start App Open ad, so a restored Activity still initializes the SDK without an extra ad.
+     */
+    fun start(activity: Activity, isFreshLaunch: Boolean) {
         appStartElapsed = SystemClock.elapsedRealtime()
-        if (adsInitialized.get()) {
-            maybeShowAppOpen(activity, activity.applicationContext)
+        val decision = decideAdStart(adsInitialized.get(), isFreshLaunch)
+        if (!decision.initializeSdk) {
+            if (decision.showAppOpen) maybeShowAppOpen(activity, activity.applicationContext)
             return
         }
 
@@ -89,25 +102,25 @@ object AdManager {
             {
                 UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { error ->
                     if (error != null) Log.w(TAG, "Consent form: ${error.message}")
-                    if (consent.canRequestAds()) initAds(activity)
+                    if (consent.canRequestAds()) initAds(activity, decision.showAppOpen)
                 }
             },
             { error ->
                 Log.w(TAG, "Consent info: ${error.message}")
-                if (consent.canRequestAds()) initAds(activity)
+                if (consent.canRequestAds()) initAds(activity, decision.showAppOpen)
             }
         )
         // Consent already given in an earlier session: no need to wait for the network.
-        if (consent.canRequestAds()) initAds(activity)
+        if (consent.canRequestAds()) initAds(activity, decision.showAppOpen)
     }
 
-    private fun initAds(activity: Activity) {
+    private fun initAds(activity: Activity, showAppOpen: Boolean) {
         if (!adsInitialized.compareAndSet(false, true)) return
         val app = activity.applicationContext
         MobileAds.initialize(app) {
             activity.runOnUiThread {
                 loadInterstitial(app)
-                maybeShowAppOpen(activity, app)
+                if (showAppOpen) maybeShowAppOpen(activity, app)
             }
         }
     }
@@ -124,7 +137,7 @@ object AdManager {
             if (error != null) {
                 Log.w(TAG, "Privacy options: ${error.message}")
             } else if (UserMessagingPlatform.getConsentInformation(activity).canRequestAds()) {
-                initAds(activity)
+                initAds(activity, showAppOpen = true)
             }
         }
     }
@@ -239,6 +252,7 @@ object AdManager {
 
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdShowedFullScreenContent() {
+                adShownThisSession = true
                 p.edit()
                     .putInt(KEY_SCAN_COUNTER, 0)
                     .putInt(KEY_GEN_COUNTER, 0)
@@ -256,7 +270,6 @@ object AdManager {
         }
         interstitial = null
         adShowing = true
-        adShownThisSession = true
         ad.show(activity)
     }
 }

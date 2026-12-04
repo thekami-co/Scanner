@@ -148,4 +148,27 @@ class AdFreePassTest {
         assertEquals("1 day", AdFreePass.formatRemaining(day))
         assertEquals("5 days 4 hours", AdFreePass.formatRemaining(5 * day + 4 * hour + 20 * minute))
     }
+
+    @Test
+    fun displayRoundsUpSoAFreshPassIsNotShort() {
+        val hour = 60L * 60 * 1000
+        val minute = 60L * 1000
+        assertEquals("3 days", AdFreePass.formatRemainingForDisplay(3 * day - 1))
+        assertEquals("3 days", AdFreePass.formatRemainingForDisplay(3 * day))
+        assertEquals("1 minute", AdFreePass.formatRemainingForDisplay(minute - 1))
+        assertEquals("35 minutes", AdFreePass.formatRemainingForDisplay(35 * minute))
+        assertEquals("1 hour 30 minutes", AdFreePass.formatRemainingForDisplay(90 * minute - 1))
+        assertEquals(
+            "5 days 4 hours",
+            AdFreePass.formatRemainingForDisplay(5 * day + 4 * hour + 20 * minute - 1)
+        )
+    }
+
+    @Test
+    fun displayUsesTheExtendedExpiryAfterExtension() {
+        val active = AdFreePassState(expiryMillis = now + 5 * day)
+        val done = reward(active, 7, 7)
+        assertEquals(now + 12 * day, done.state.expiryMillis)
+        assertEquals("12 days", AdFreePass.formatRemainingForDisplay(done.state.remainingMillis(now)))
+    }
 }

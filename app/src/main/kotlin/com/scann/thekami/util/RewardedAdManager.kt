@@ -15,6 +15,13 @@ import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.scann.thekami.BuildConfig
 
+/** Cached rewarded ads older than this are discarded and reloaded on the next tap. */
+internal const val REWARDED_AD_TTL_MS = 50L * 60 * 1000
+
+/** True when an ad loaded at [loadedAt] is too old to show at [nowElapsed]. */
+internal fun isRewardedAdExpired(loadedAt: Long, nowElapsed: Long): Boolean =
+    nowElapsed - loadedAt > REWARDED_AD_TTL_MS
+
 /**
  * Rewarded ads for the ad-free pass. Separate from [AdManager], which keeps all normal ads.
  * Progress changes only inside the SDK's reward callback, through [RewardClaim].
@@ -23,7 +30,6 @@ object RewardedAdManager {
     enum class Status { Idle, Loading, Ready, Showing, Failed }
 
     private const val TAG = "RewardedAdManager"
-    private const val AD_TTL_MS = 50L * 60 * 1000
 
     /** Observed by the Remove Ads screen. Written on the main thread only. */
     var status by mutableStateOf(Status.Idle)
@@ -64,9 +70,12 @@ object RewardedAdManager {
     fun show(activity: Activity, days: Int) {
         if (status != Status.Ready || activity.isFinishing) return
         val ad = rewardedAd
-        if (ad == null || SystemClock.elapsedRealtime() - loadedAt > AD_TTL_MS) {
+        if (ad == null || isRewardedAdExpired(loadedAt, SystemClock.elapsedRealtime())) {
             rewardedAd = null
             status = Status.Idle
+            // The button was shown as ready, so the first tap must not be a silent no-op:
+            // start a visible reload and let the user tap again once it is ready.
+            load(activity.applicationContext)
             return
         }
 

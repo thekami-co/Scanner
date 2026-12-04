@@ -211,7 +211,8 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
         onDispose(stop)
     }
 
-    LaunchedEffect(Unit) {
+    // Re-key on the expiry so activation or extension refreshes "now" immediately.
+    LaunchedEffect(state.expiryMillis) {
         while (true) {
             now = System.currentTimeMillis()
             val remaining = state.remainingMillis(now)
@@ -229,7 +230,7 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
     RemoveAdsScreen(
         onBack = onBack,
         activeRemaining = if (state.isActive(now)) {
-            AdFreePass.formatRemaining(state.remainingMillis(now))
+            AdFreePass.formatRemainingForDisplay(state.remainingMillis(now))
         } else {
             null
         },
