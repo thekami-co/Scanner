@@ -34,3 +34,6 @@ google-services.json
 *.hprof
 keystore_base64.txt
 bug.txt
+report.txt
+SCANN_FINAL_PRE_RELEASE_AUDIT.txt
+SCANN_PLAY_STORE_RELEASE_READINESS.txt
