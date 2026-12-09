@@ -2,6 +2,7 @@ package com.scann.thekami.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -141,6 +142,16 @@ fun ScannerScreen(
 
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var showZoomIndicator by remember { mutableStateOf(false) }
+
+    // Low-RAM devices (including most Android 6 phones) get a lighter 720p preview.
+    // Image analysis stays at 720p on every device, so detection quality is unchanged.
+    val isLowRamDevice = remember {
+        val activityManager =
+            context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo().also { activityManager?.getMemoryInfo(it) }
+        activityManager?.isLowRamDevice == true ||
+            (memoryInfo.totalMem > 0 && memoryInfo.totalMem <= 2L * 1024 * 1024 * 1024)
+    }
 
     // COMPATIBLE (TextureView) so the tab fade animation also fades the camera
     val previewView = remember {
@@ -332,8 +343,11 @@ fun ScannerScreen(
         // Same 16:9 aspect for preview and analysis, so a point on the analysed
         // frame maps onto the preview without distortion. Analysis runs at a lower
         // resolution, which is plenty for codes and much lighter on weak devices.
+        val previewWidth = if (isLowRamDevice) 1280 else 1920
+        val previewHeight = if (isLowRamDevice) 720 else 1080
+
         val preview = Preview.Builder()
-            .setResolutionSelector(resolutionSelector(1920, 1080))
+            .setResolutionSelector(resolutionSelector(previewWidth, previewHeight))
             .build()
             .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 

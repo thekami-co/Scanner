@@ -25,6 +25,12 @@ import com.scann.thekami.util.RewardedAdManager.Status as AdStatus
 import kotlinx.coroutines.delay
 
 /**
+ * After this long without a ready ad the screen offers Retry. The load itself
+ * keeps running in the background; nothing is cancelled or faked.
+ */
+private const val AD_AVAILABILITY_TIMEOUT_MS = 9_000L
+
+/**
  * Remove Ads screen. A non-null [activeRemaining] (for example "6 days 4 hours") shows the
  * active state; [progressFor] supplies the saved progress of each plan. [adStatus] drives the
  * buttons: they open an ad only when one is ready, and offer a retry when loading failed.
@@ -190,6 +196,14 @@ private fun PassOptionCard(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                if (adStatus == AdStatus.Idle || adStatus == AdStatus.Loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = LocalContentColor.current
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 Text(label)
             }
         }
@@ -204,6 +218,8 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
     var state by remember { mutableStateOf(store.load()) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val adStatus = RewardedAdManager.status
+    var loadTimedOut by remember { mutableStateOf(false) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
     DisposableEffect(store) {
         val stop = store.observe { state = store.load() }
@@ -220,12 +236,26 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
         }
     }
 
-    // Load when the screen opens (this also retries after an earlier failure), and again after
-    // an ad was shown. Only while this screen is visible, so no ad is loaded without need.
+    // Load on entry (this also retries after an earlier failure) and whenever
+    // the manager becomes idle after a dismissal or cache expiry.
     LaunchedEffect(Unit) { RewardedAdManager.load(context) }
-    LaunchedEffect(adStatus) {
-        if (adStatus == AdStatus.Idle) RewardedAdManager.load(context)
+    LaunchedEffect(adStatus, retryNonce) {
+        loadTimedOut = false
+        when (adStatus) {
+            AdStatus.Idle -> RewardedAdManager.load(context)
+            AdStatus.Loading -> {
+                // Keep the background request running; only surface the timeout.
+                delay(AD_AVAILABILITY_TIMEOUT_MS)
+                if (RewardedAdManager.status == AdStatus.Loading) loadTimedOut = true
+            }
+            else -> Unit
+        }
     }
+
+    // A timed-out load is displayed with the existing unavailable state; the
+    // real status stays Loading so a late success still enables the button.
+    val displayStatus =
+        if (loadTimedOut && adStatus == AdStatus.Loading) AdStatus.Failed else adStatus
 
     RemoveAdsScreen(
         onBack = onBack,
@@ -235,9 +265,13 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
             null
         },
         progressFor = { days -> state.progressFor(days) },
-        adStatus = adStatus,
+        adStatus = displayStatus,
         onWatchAd = { days -> context.findActivity()?.let { RewardedAdManager.show(it, days) } },
-        onRetry = { RewardedAdManager.load(context) }
+        onRetry = {
+            loadTimedOut = false
+            retryNonce++
+            RewardedAdManager.retry(context)
+        }
     )
 }
 
