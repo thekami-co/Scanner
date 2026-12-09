@@ -3,7 +3,6 @@ import java.io.FileInputStream
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -27,12 +26,12 @@ val appVersionName = "1.0.$appVersionCode"
 
 android {
     namespace = "com.scann.thekami"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.scann.thekami"
-        minSdk = 24
-        targetSdk = 36
+        minSdk = 23
+        targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
 
@@ -79,9 +78,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    // Built-in Kotlin (AGP 9+) derives jvmTarget from targetCompatibility above.
 
     buildFeatures {
         buildConfig = true
@@ -97,7 +94,8 @@ android {
 
     lint {
         disable += "StartActivityAndCollapseDeprecated"
-        abortOnError = false
+        // Compatibility regressions (NewApi, InlinedApi, etc.) must fail CI.
+        abortOnError = true
     }
 }
 
@@ -121,7 +119,6 @@ dependencies {
     implementation("com.google.guava:guava:33.3.1-android")
 
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
-    implementation("androidx.cardview:cardview:1.0.0")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.android.play:review-ktx:2.0.2")
     implementation("com.google.android.gms:play-services-ads:24.0.0")

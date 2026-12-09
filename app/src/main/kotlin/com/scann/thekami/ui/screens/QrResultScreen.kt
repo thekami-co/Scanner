@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -178,64 +179,80 @@ fun QrResultScreen(
             SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = bottomNavHeight()))
         }
     ) { padding ->
-        Column(
+        // Scrolls when a landscape/tablet viewport is too short, and keeps the QR
+        // centred when it fits. The card and buttons are width-capped so they
+        // never overflow a large screen.
+        LazyColumn(
             modifier = Modifier
                 .padding(padding)
-                .fillMaxSize()
-                .padding(24.dp)
-                .padding(bottom = bottomNavClearance()),
+                .fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 24.dp,
+                top = 24.dp,
+                end = 24.dp,
+                bottom = 24.dp + bottomNavClearance()
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // QR codes need a light quiet zone, so the card stays white in dark mode too
-            Surface(
-                shape = RoundedCornerShape(QrContainerRadius),
-                color = Color.White,
-                shadowElevation = 4.dp,
-                modifier = Modifier
-                    .fillMaxWidth(0.85f)
-                    .aspectRatio(1f)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Image(
-                        bitmap = imageBitmap,
-                        filterQuality = FilterQuality.None,
-                        contentDescription = "Generated QR Code",
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(QrContainerPadding)
-                    )
+            item {
+                // QR codes need a light quiet zone, so the card stays white in dark mode too
+                Surface(
+                    shape = RoundedCornerShape(QrContainerRadius),
+                    color = Color.White,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .widthIn(max = 360.dp)
+                        .aspectRatio(1f)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Image(
+                            bitmap = imageBitmap,
+                            filterQuality = FilterQuality.None,
+                            contentDescription = "Generated QR Code",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(QrContainerPadding)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            item {
+                Spacer(modifier = Modifier.height(32.dp))
+            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(0.85f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    onClick = ::onSaveClick,
-                    shape = RoundedCornerShape(ActionButtonRadius),
+            item {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(56.dp)
+                        .fillMaxWidth(0.85f)
+                        .widthIn(max = 420.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Save")
-                }
-                Button(
-                    onClick = ::shareQr,
-                    shape = RoundedCornerShape(ActionButtonRadius),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(56.dp)
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Share")
+                    OutlinedButton(
+                        onClick = ::onSaveClick,
+                        shape = RoundedCornerShape(ActionButtonRadius),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Save")
+                    }
+                    Button(
+                        onClick = ::shareQr,
+                        shape = RoundedCornerShape(ActionButtonRadius),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Share")
+                    }
                 }
             }
         }
