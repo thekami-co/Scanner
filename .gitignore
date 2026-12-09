@@ -32,8 +32,7 @@ google-services.json
 
 # Android Profiling
 *.hprof
-keystore_base64.txt
-bug.txt
-report.txt
-SCANN_FINAL_PRE_RELEASE_AUDIT.txt
-SCANN_PLAY_STORE_RELEASE_READINESS.txt
+
+# Never commit any plain-text report/notes file, anywhere in the repo
+*.txt
+**/*.txt
