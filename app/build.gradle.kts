@@ -30,7 +30,7 @@ android {
 
     defaultConfig {
         applicationId = "com.scann.thekami"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
