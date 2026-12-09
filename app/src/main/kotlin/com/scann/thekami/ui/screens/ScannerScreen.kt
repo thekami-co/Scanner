@@ -143,7 +143,7 @@ fun ScannerScreen(
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var showZoomIndicator by remember { mutableStateOf(false) }
 
-    // Low-RAM devices (including most Android 6 phones) get a lighter 720p preview.
+    // Low-RAM devices get a lighter 720p preview.
     // Image analysis stays at 720p on every device, so detection quality is unchanged.
     val isLowRamDevice = remember {
         val activityManager =
