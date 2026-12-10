@@ -59,9 +59,16 @@ enum class NavBarStyle(val overlap: Dp) {
 
 val LocalNavBarStyle = staticCompositionLocalOf { NavBarStyle.DOCKED }
 
+/** Where the tabs live for the current window: bottom bar on phones, side rail on tablets. */
+enum class NavPresentation { BOTTOM, RAIL }
+
+val LocalNavPresentation = staticCompositionLocalOf { NavPresentation.BOTTOM }
+
 /** Height of the nav bar area that overlays screen content. */
 @Composable
-fun bottomNavHeight(): Dp = LocalNavBarStyle.current.overlap
+fun bottomNavHeight(): Dp =
+    if (LocalNavPresentation.current == NavPresentation.RAIL) 0.dp
+    else LocalNavBarStyle.current.overlap
 
 /** Space a screen must leave at its bottom so content clears the nav bar. */
 @Composable

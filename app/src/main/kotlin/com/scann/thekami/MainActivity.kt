@@ -37,11 +37,16 @@ import androidx.compose.ui.zIndex
 import com.scann.thekami.model.ScanAction
 import com.scann.thekami.model.ScanResult
 import com.scann.thekami.model.ScanResultType
+import com.scann.thekami.ui.adaptive.LocalScannWindowSize
+import com.scann.thekami.ui.adaptive.rememberScannWindowSize
 import com.scann.thekami.ui.components.BottomNavBar
 import com.scann.thekami.ui.components.LocalAnimationsEnabled
 import com.scann.thekami.ui.components.LocalNavBarStyle
+import com.scann.thekami.ui.components.LocalNavPresentation
 import com.scann.thekami.ui.components.NavBarStyle
+import com.scann.thekami.ui.components.NavPresentation
 import com.scann.thekami.ui.components.NavTab
+import com.scann.thekami.ui.components.ScannNavigationRail
 import com.scann.thekami.ui.components.rememberSystemAnimationsDisabled
 import com.scann.thekami.ui.components.RatingPromptDialog
 import com.scann.thekami.ui.screens.AboutScreen
@@ -253,6 +258,18 @@ fun ScannApp(
     val animationsEnabled = settings.animations && !systemAnimationsOff
     val navStyle = if (settings.floatingNav) NavBarStyle.FLOATING else NavBarStyle.DOCKED
 
+    // Breakpoints follow the window, not the device, so split-screen and desktop
+    // windows get the phone layout and tablets get the rail.
+    val windowSize = rememberScannWindowSize()
+    val useNavigationRail = windowSize.useNavigationRail
+    val navPresentation = if (useNavigationRail) NavPresentation.RAIL else NavPresentation.BOTTOM
+    val selectTab: (NavTab) -> Unit = { tab ->
+        if (tab != selectedTab) {
+            Haptics.tick(view)
+            selectedTab = tab
+        }
+    }
+
     fun applySettings(updated: AppSettings) {
         settings = updated
         AppPreferences.save(context, updated)
@@ -317,10 +334,12 @@ fun ScannApp(
         dynamicColor = settings.dynamicColor,
         appTheme = settings.theme,
         darkStatusBarIcons = !isDark && !onCamera,
-        darkNavBarIcons = !isDark && !(onCamera && settings.floatingNav)
+        darkNavBarIcons = !isDark && !(onCamera && (settings.floatingNav || useNavigationRail))
     ) {
         CompositionLocalProvider(
             LocalNavBarStyle provides navStyle,
+            LocalNavPresentation provides navPresentation,
+            LocalScannWindowSize provides windowSize,
             LocalAnimationsEnabled provides animationsEnabled
         ) {
             LaunchedEffect(Unit) {
@@ -348,47 +367,57 @@ fun ScannApp(
             }
             Surface(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    TabLayer(visible = selectedTab == NavTab.SCAN, composed = selectedTab == NavTab.SCAN || NavTab.SCAN in visitedTabs) {
-                        ScannerScreen(
-                            isActive = selectedTab == NavTab.SCAN && overlay is Overlay.None,
-                            modifier = Modifier.fillMaxSize(),
-                            onBarcodeScanned = { result ->
-                                AppPreferences.recordSuccessfulScan(context)
-                                overlay = Overlay.Result(result)
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (useNavigationRail) {
+                            ScannNavigationRail(
+                                selectedTab = selectedTab,
+                                onTabSelected = selectTab,
+                                modifier = Modifier.fillMaxHeight()
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            TabLayer(visible = selectedTab == NavTab.SCAN, composed = selectedTab == NavTab.SCAN || NavTab.SCAN in visitedTabs) {
+                                ScannerScreen(
+                                    isActive = selectedTab == NavTab.SCAN && overlay is Overlay.None,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onBarcodeScanned = { result ->
+                                        AppPreferences.recordSuccessfulScan(context)
+                                        overlay = Overlay.Result(result)
+                                    }
+                                )
                             }
-                        )
-                    }
-                    TabLayer(visible = selectedTab == NavTab.CREATE, composed = selectedTab == NavTab.CREATE || NavTab.CREATE in visitedTabs) {
-                        GeneratorScreen()
-                    }
-                    TabLayer(visible = selectedTab == NavTab.SETTINGS, composed = selectedTab == NavTab.SETTINGS || NavTab.SETTINGS in visitedTabs) {
-                        SettingsScreen(
-                            onAboutClick = { overlay = Overlay.About },
-                            settings = settings,
-                            onSettingsChange = { applySettings(it) },
-                            onThemeClick = { overlay = Overlay.Theme },
-                            onRemoveAdsClick = { overlay = Overlay.RemoveAds }
-                        )
-                    }
+                            TabLayer(visible = selectedTab == NavTab.CREATE, composed = selectedTab == NavTab.CREATE || NavTab.CREATE in visitedTabs) {
+                                GeneratorScreen()
+                            }
+                            TabLayer(visible = selectedTab == NavTab.SETTINGS, composed = selectedTab == NavTab.SETTINGS || NavTab.SETTINGS in visitedTabs) {
+                                SettingsScreen(
+                                    onAboutClick = { overlay = Overlay.About },
+                                    settings = settings,
+                                    onSettingsChange = { applySettings(it) },
+                                    onThemeClick = { overlay = Overlay.Theme },
+                                    onRemoveAdsClick = { overlay = Overlay.RemoveAds }
+                                )
+                            }
 
-                    AnimatedVisibility(
-                        visible = overlay is Overlay.None,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .zIndex(1f),
-                        enter = overlayEnter,
-                        exit = overlayExit
-                    ) {
-                        BottomNavBar(
-                            selectedTab = selectedTab,
-                            onTabSelected = { tab ->
-                                if (tab != selectedTab) {
-                                    Haptics.tick(view)
-                                    selectedTab = tab
+                            // The rail already shows the same tabs, so the bottom bar is
+                            // only composed for the compact (phone) layout.
+                            if (!useNavigationRail) {
+                                AnimatedVisibility(
+                                    visible = overlay is Overlay.None,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .zIndex(1f),
+                                    enter = overlayEnter,
+                                    exit = overlayExit
+                                ) {
+                                    BottomNavBar(
+                                        selectedTab = selectedTab,
+                                        onTabSelected = selectTab,
+                                        style = navStyle
+                                    )
                                 }
-                            },
-                            style = navStyle
-                        )
+                            }
+                        }
                     }
 
                     AnimatedVisibility(
