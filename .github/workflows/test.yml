@@ -30,6 +30,51 @@ jobs:
         run: ./gradlew assembleDebug
       - name: Build release (R8 check, unsigned)
         run: ./gradlew assembleRelease
+      - name: Verify ML Kit registrar survived R8
+        run: |
+          set -euo pipefail
+          MAPPING=app/build/outputs/mapping/release/mapping.txt
+          REGISTRAR=com.google.mlkit.common.internal.CommonComponentRegistrar
+
+          test -f "$MAPPING" || { echo "::error::mapping.txt was not produced"; exit 1; }
+
+          # The class must keep its original name so ComponentDiscoveryService can
+          # resolve the metadata entry from the merged manifest.
+          if ! grep -Fq "${REGISTRAR} -> ${REGISTRAR}:" "$MAPPING"; then
+            echo "::error::${REGISTRAR} was renamed or removed by R8"
+            exit 1
+          fi
+
+          # Its no-arg constructor must survive, otherwise ML Kit cannot instantiate it.
+          if ! awk -v c="$REGISTRAR" '
+              $0 == c " -> " c ":" { inside = 1; next }
+              inside && $0 !~ /^ / { exit }
+              inside && /^    void <init>\(\) -> <init>/ { found = 1; exit }
+              END { exit found ? 0 : 1 }
+            ' "$MAPPING"; then
+            echo "::error::${REGISTRAR} <init>() was stripped by R8"
+            exit 1
+          fi
+
+          # Confirm the class and constructor are also present in the packaged dex.
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          TMP=$(mktemp -d)
+          unzip -q "$APK" 'classes*.dex' -d "$TMP"
+          "$BUILD_TOOLS/dexdump" "$TMP"/classes*.dex > "$TMP/dex.txt"
+          if ! awk '
+              /Class descriptor/ {
+                inside = ($0 ~ /Lcom\/google\/mlkit\/common\/internal\/CommonComponentRegistrar;/)
+              }
+              inside && /name *: .<init>./ { found = 1; exit }
+              END { exit found ? 0 : 1 }
+            ' "$TMP/dex.txt"; then
+            echo "::error::${REGISTRAR} or its no-arg constructor is missing from the dex"
+            exit 1
+          fi
+
+          grep -F "${REGISTRAR} -> " "$MAPPING" | head -1
+          echo "ML Kit registrar and no-arg constructor are present in mapping.txt and dex"
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
