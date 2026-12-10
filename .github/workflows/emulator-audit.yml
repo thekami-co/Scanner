@@ -1,0 +1,675 @@
+name: Release Emulator Audit
+
+on:
+  push:
+    branches: [ test ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-emulator-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PACKAGE: com.scann.thekami
+
+jobs:
+  build-release:
+    name: Build signed release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout (full history for versionCode)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Gradle
+        run: chmod +x gradlew
+
+      - name: Create a temporary CI signing key
+        run: |
+          set -euo pipefail
+          keytool -genkeypair \
+            -keystore app/release.keystore \
+            -storepass scann-ci-pass \
+            -keypass scann-ci-pass \
+            -alias scann-ci \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Scann CI, OU=Audit, O=Scann, L=CI, S=CI, C=US"
+          cat > key.properties <<'EOF'
+          storeFile=release.keystore
+          storePassword=scann-ci-pass
+          keyAlias=scann-ci
+          keyPassword=scann-ci-pass
+          EOF
+
+      - name: Build signed release APK
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Show release outputs
+        run: |
+          set -euo pipefail
+          ls -lh app/build/outputs/apk/release/
+          ls -lh app/build/outputs/mapping/release/ || true
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: scann-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Upload R8 mapping and usage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scann-release-r8
+          path: |
+            app/build/outputs/mapping/release/mapping.txt
+            app/build/outputs/mapping/release/usage.txt
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+      - name: Remove temporary signing files
+        if: always()
+        run: rm -f app/release.keystore key.properties
+
+  release-checks:
+    name: Verify APK (signature, 16 KB, R8 reflection)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: build-release
+    steps:
+      - name: Download release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: scann-release-apk
+          path: ci-artifacts/apk
+
+      - name: Download R8 mapping and usage
+        uses: actions/download-artifact@v4
+        with:
+          name: scann-release-r8
+          path: ci-artifacts/r8
+
+      - name: Verify release APK
+        shell: bash
+        run: |
+          set -uo pipefail
+          REPORT="$RUNNER_TEMP/release-checks.txt"
+          : > "$REPORT"
+          fail=0
+
+          APK=$(find ci-artifacts/apk -name '*.apk' | head -1)
+          if [ -z "$APK" ]; then
+            echo "::error::No release APK was downloaded"
+            exit 1
+          fi
+          MAPPING=$(find ci-artifacts/r8 -name mapping.txt | head -1 || true)
+          USAGE=$(find ci-artifacts/r8 -name usage.txt | head -1 || true)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          TMP=$(mktemp -d)
+          echo "APK=$APK" | tee -a "$REPORT"
+          echo "Build tools=$BT" | tee -a "$REPORT"
+          echo "Mapping=$MAPPING" | tee -a "$REPORT"
+
+          echo "=== Signature ===" | tee -a "$REPORT"
+          if "$BT/apksigner" verify --verbose "$APK" 2>&1 | tee -a "$REPORT"; then
+            echo "Signature OK" | tee -a "$REPORT"
+          else
+            echo "::error::Release APK is not signed correctly"
+            fail=1
+          fi
+
+          echo "=== Badging ===" | tee -a "$REPORT"
+          "$BT/aapt2" dump badging "$APK" > "$TMP/badging.txt"
+          cat "$TMP/badging.txt" | tee -a "$REPORT"
+          if ! grep -q "package: name='${PACKAGE}'" "$TMP/badging.txt"; then
+            echo "::error::Wrong package name in release APK"
+            fail=1
+          fi
+          if ! grep -q "launchable-activity: name='${PACKAGE}.MainActivity'" "$TMP/badging.txt"; then
+            echo "::error::MainActivity is not the launchable activity"
+            fail=1
+          fi
+
+          echo "=== Zip alignment (16 KB, uncompressed .so) ===" | tee -a "$REPORT"
+          if "$BT/zipalign" -c -P 16 -v 4 "$APK" 2>&1 | tee -a "$REPORT"; then
+            echo "zipalign -P 16 OK" | tee -a "$REPORT"
+          else
+            echo "::error::zipalign -P 16 failed: APK is not 16 KB aligned"
+            fail=1
+          fi
+
+          echo "=== Native libraries ===" | tee -a "$REPORT"
+          unzip -q "$APK" 'lib/*/*.so' -d "$TMP/apk" || true
+          READELF=$(command -v llvm-readelf || command -v readelf || true)
+          if [ -z "$READELF" ]; then
+            echo "::warning::No readelf/llvm-readelf found; ELF LOAD alignment was not checked" | tee -a "$REPORT"
+          else
+            echo "Using $READELF" | tee -a "$REPORT"
+          fi
+          if [ -d "$TMP/apk/lib" ]; then
+            while IFS= read -r -d '' SO; do
+              case "$SO" in
+                */arm64-v8a/*|*/x86_64/*) ;;
+                *) continue ;;
+              esac
+              echo "-- $SO" | tee -a "$REPORT"
+              "$READELF" -lW "$SO" > "$TMP/readelf.txt"
+              grep -E '^ *LOAD' "$TMP/readelf.txt" | tee -a "$REPORT" || true
+              if ! python3 - "$TMP/readelf.txt" <<'PY'
+          import re, sys
+          aligns = []
+          bad = False
+          for line in open(sys.argv[1], errors="replace"):
+              parts = line.split()
+              if parts and parts[0] == "LOAD":
+                  try:
+                      align = int(parts[-1], 16)
+                  except ValueError:
+                      continue
+                  aligns.append(align)
+                  if align < 0x4000:
+                      bad = True
+          if not aligns:
+              print("No LOAD segments found", file=sys.stderr)
+              sys.exit(2)
+          sys.exit(1 if bad else 0)
+          PY
+              then
+                echo "::error::$SO has a LOAD segment aligned below 16 KB"
+                fail=1
+              fi
+            done < <(find "$TMP/apk/lib" -name '*.so' -print0)
+          else
+            echo "No native libraries packaged in the APK" | tee -a "$REPORT"
+          fi
+
+          echo "=== R8 reflection / manifest components ===" | tee -a "$REPORT"
+          if [ -z "$MAPPING" ] || [ ! -f "$MAPPING" ]; then
+            echo "::error::mapping.txt is missing; cannot verify R8 reflection safety"
+            fail=1
+          else
+            unzip -q "$APK" 'classes*.dex' -d "$TMP/dex"
+            "$BT/dexdump" "$TMP"/dex/classes*.dex > "$TMP/dex.txt"
+            "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > "$TMP/manifest-tree.txt"
+            if ! python3 - "$TMP/manifest-tree.txt" "$TMP/dex.txt" "$MAPPING" "$USAGE" "$PACKAGE" <<'PY' 2>&1 | tee -a "$REPORT"
+          import re
+          import sys
+
+          manifest, dex_path, mapping_path, usage_path, package = sys.argv[1:6]
+          dex = open(dex_path, errors="replace").read()
+          mapping = open(mapping_path, errors="replace").read()
+          usage = open(usage_path, errors="replace").read() if usage_path else ""
+
+          names = set()
+          meta_registrars = set()
+          current = None
+          meta_name = None
+          meta_value = None
+          for line in open(manifest, errors="replace"):
+              m = re.match(r"\s*E: ([A-Za-z0-9_.-]+)", line)
+              if m:
+                  if current == "meta-data" and meta_name == "com.google.firebase.components.ComponentRegistrar" and meta_value:
+                      meta_registrars.add(meta_value)
+                  current = m.group(1)
+                  meta_name = None
+                  meta_value = None
+                  continue
+              attribute = re.search(r':([A-Za-z0-9_]+)\([^)]*\)="([^"]+)"', line)
+              if not attribute:
+                  continue
+              key, value = attribute.group(1), attribute.group(2)
+              if current in ("application", "activity", "service", "receiver", "provider") and key == "name":
+                  names.add(value)
+              elif current == "meta-data":
+                  if key == "name":
+                      meta_name = value
+                  elif key == "value":
+                      meta_value = value
+          if current == "meta-data" and meta_name == "com.google.firebase.components.ComponentRegistrar" and meta_value:
+              meta_registrars.add(meta_value)
+
+          def resolve(name):
+              if name.startswith("."):
+                  return package + name
+              if "." not in name:
+                  return package + "." + name
+              return name
+
+          components = sorted({resolve(n) for n in names if n})
+          registrars = sorted({resolve(n) for n in meta_registrars if n})
+          required = components + registrars
+          required = [c for c in required if c.startswith(("com.scann.", "androidx.", "com.google."))]
+          print("Manifest components:", len(components))
+          print("ComponentRegistrar metadata:", len(registrars))
+          for c in registrars:
+              print("  registrar:", c)
+
+          # Parse mapping: original -> obfuscated
+          mapping_names = {}
+          for line in mapping.splitlines():
+              mm = re.match(r"^(\S+) -> (\S+):$", line)
+              if mm:
+                  mapping_names[mm.group(1)] = mm.group(2)
+
+          def dex_block(cls):
+              descriptor = "L" + cls.replace(".", "/") + ";"
+              blocks = dex.split("Class descriptor")
+              for block in blocks:
+                  if "'" + descriptor + "'" in block.splitlines()[0]:
+                      return block
+              # dexdump prints the descriptor on the line after the marker
+              for i, line in enumerate(dex.splitlines()):
+                  if "Class descriptor" in line and descriptor in line:
+                      return "\n".join(dex.splitlines()[i:i + 80])
+              return None
+
+          failures = 0
+          for cls in required:
+              mapped = mapping_names.get(cls)
+              if mapped is not None and mapped != cls:
+                  print(f"::error::{cls} was renamed to {mapped} by R8")
+                  failures += 1
+              if usage and cls in usage.splitlines():
+                  print(f"::error::{cls} is listed as removed in usage.txt")
+                  failures += 1
+              block = dex_block(cls)
+              if block is None:
+                  print(f"::error::{cls} is missing from the packaged dex")
+                  failures += 1
+                  continue
+              ctor = re.search(
+                  r"name\s+: '<init>'\s*\n\s*type\s+: '\(\)V'\s*\n\s*access\s+: 0x[0-9a-fA-F]+ \(([^)]*)\)",
+                  block,
+              )
+              if not ctor or "PUBLIC" not in ctor.group(1):
+                  print(f"::error::{cls} has no public no-arg <init>()V in the packaged dex")
+                  failures += 1
+
+          # Explicitly required by shortcuts.xml / notification PendingIntents.
+          for cls in (package + ".MainActivity", package + ".tiles.ScanTileService", package + ".tiles.CreateTileService"):
+              if cls not in required:
+                  print(f"::error::{cls} is not present in the merged manifest")
+                  failures += 1
+
+          sys.exit(1 if failures else 0)
+          PY
+            then
+              echo "::error::R8/manifest reflection verification failed"
+              fail=1
+            fi
+          fi
+
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::Release checks failed; see $REPORT"
+            exit 1
+          fi
+          echo "All release checks passed" | tee -a "$REPORT"
+
+      - name: Upload release-check report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scann-release-checks
+          path: ${{ runner.temp }}/release-checks.txt
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+  quality:
+    name: Lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Gradle
+        run: chmod +x gradlew
+
+      - name: Lint release
+        run: ./gradlew lintRelease --stacktrace
+
+      - name: Unit tests (debug)
+        if: always()
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload lint and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scann-lint-and-tests
+          path: |
+            app/build/reports/lint-results-release.html
+            app/build/reports/lint-results-release.txt
+            app/build/reports/tests/testDebugUnitTest/**
+            app/build/test-results/testDebugUnitTest/**
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+  emulator:
+    name: Emulator ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    needs: build-release
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - google_apis
+          - google_apis_ps16k
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: scann-release-apk
+          path: ci-artifacts/apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Create UI automation helper
+        run: |
+          cat > "$RUNNER_TEMP/ui_tap.py" <<'PY'
+          #!/usr/bin/env python3
+          """Print the centre of the first uiautomator node matching a text label."""
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+
+          def centre(bounds):
+              m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds or "")
+              if not m:
+                  return None
+              x1, y1, x2, y2 = map(int, m.groups())
+              if x2 <= x1 or y2 <= y1:
+                  return None
+              return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+          def main():
+              if len(sys.argv) < 3:
+                  return 2
+              path, label = sys.argv[1], sys.argv[2]
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  return 2
+              exact, contains = [], []
+              for node in root.iter("node"):
+                  for attr in ("text", "content-desc"):
+                      value = (node.get(attr) or "").strip()
+                      if not value:
+                          continue
+                      point = centre(node.get("bounds"))
+                      if point is None:
+                          continue
+                      if value == label:
+                          exact.append(point)
+                      elif label.lower() in value.lower():
+                          contains.append(point)
+              for point in exact + contains:
+                  print(point[0], point[1])
+                  return 0
+              return 1
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PY
+          chmod +x "$RUNNER_TEMP/ui_tap.py"
+
+      - name: Boot emulator, run release APK, capture logcats
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048
+          heap-size: 512
+          cores: 2
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -no-snapshot -camera-back emulated -camera-front emulated
+          script: |
+            set -uo pipefail
+            PKG="${{ env.PACKAGE }}"
+            TARGET="${{ matrix.target }}"
+            OUT="$GITHUB_WORKSPACE/emulator-$TARGET"
+            mkdir -p "$OUT"
+            fail=0
+
+            APK=$(find "$GITHUB_WORKSPACE/ci-artifacts/apk" -name '*.apk' | head -1)
+            if [ -z "$APK" ]; then
+              echo "::error::No release APK found"
+              exit 1
+            fi
+            echo "Installing $APK"
+            adb install -r -t "$APK" || { echo "::error::Release APK install failed"; exit 1; }
+
+            # Keep CI off the live AdMob network: this avoids invalid-traffic risk and stops
+            # live app-open/interstitial ads from covering the screens under test.
+            adb shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || true
+            adb shell svc wifi disable >/dev/null 2>&1 || true
+            adb shell svc data disable >/dev/null 2>&1 || true
+            adb shell settings put global airplane_mode_on 1 >/dev/null 2>&1 || true
+
+            dump_ui() {
+              local name="$1"
+              adb shell uiautomator dump /sdcard/scann-ui.xml >/dev/null 2>&1 || true
+              adb pull /sdcard/scann-ui.xml "$OUT/$name-ui.xml" >/dev/null 2>&1 || true
+            }
+
+            tap_text() {
+              local label="$1"
+              dump_ui tap
+              local coords
+              coords=$(python3 "$RUNNER_TEMP/ui_tap.py" "$OUT/tap-ui.xml" "$label" 2>/dev/null) || true
+              if [ -z "$coords" ]; then
+                echo "::warning::UI element not found: $label"
+                return 1
+              fi
+              echo "Tapping '$label' at $coords"
+              adb shell input tap $coords
+              sleep 1
+            }
+
+            check_logcat() {
+              local name="$1"
+              local logfile="$OUT/$name-logcat.txt"
+              adb logcat -d -v threadtime -b all > "$logfile" 2>/dev/null || adb logcat -d -v threadtime > "$logfile" 2>/dev/null || true
+              adb logcat -d -b crash > "$OUT/$name-crash-buffer.txt" 2>/dev/null || true
+              adb shell dumpsys activity lastanr > "$OUT/$name-lastanr.txt" 2>/dev/null || true
+              adb shell dumpsys activity exit-info "$PKG" > "$OUT/$name-exit-info.txt" 2>/dev/null || true
+              adb shell dumpsys dropbox --print data_app_crash > "$OUT/$name-dropbox.txt" 2>/dev/null || true
+
+              if ! python3 - "$logfile" "$PKG" "$name" <<'PY'
+            import re
+            import sys
+
+            path, package, name = sys.argv[1:4]
+            text = open(path, errors="replace").read()
+            bad = False
+
+            for match in re.finditer(r"FATAL EXCEPTION", text):
+                block = text[match.start():match.start() + 12000]
+                if re.search(r"Process: " + re.escape(package) + r"\b", block):
+                    print(f"::error::[{name}] FATAL EXCEPTION for {package}")
+                    print(block[:4000])
+                    bad = True
+
+            if re.search(r"ANR in " + re.escape(package) + r"\b", text):
+                print(f"::error::[{name}] ANR for {package}")
+                bad = True
+
+            if re.search(r"Input dispatching timed out.*" + re.escape(package), text, re.S):
+                print(f"::error::[{name}] input-dispatch timeout involving {package}")
+                bad = True
+
+            for line in text.splitlines():
+                if "FATAL EXCEPTION" in line or "ANR in " + package in line:
+                    print(line)
+
+            sys.exit(1 if bad else 0)
+            PY
+              then
+                fail=1
+              fi
+            }
+
+            run_round() {
+              local name="$1"
+              local expected="$2"
+              echo "::group::Round $name"
+              adb logcat -c || true
+              adb shell am force-stop "$PKG" || true
+              sleep 1
+              adb shell am start -W -n "$PKG/.MainActivity" 2>&1 | tee "$OUT/$name-launch.txt"
+              if ! grep -q "Status: ok" "$OUT/$name-launch.txt"; then
+                echo "::error::[$name] MainActivity did not report a successful launch"
+                fail=1
+              fi
+              sleep 8
+              if ! adb shell pidof "$PKG" >/dev/null 2>&1; then
+                echo "::error::[$name] app process is not running after launch"
+                fail=1
+              fi
+              dump_ui "$name"
+              if ! grep -q "$expected" "$OUT/$name-ui.xml" 2>/dev/null; then
+                echo "::warning::[$name] expected UI text not found: $expected"
+              fi
+              adb exec-out screencap -p > "$OUT/$name-launch.png" 2>/dev/null || true
+
+              timeout 600 adb shell monkey -p "$PKG" --throttle 300 -v 500 > "$OUT/$name-monkey.txt" 2>&1
+              echo "monkey exit code: $?"
+              sleep 3
+              adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/$name-relaunch.txt" 2>&1 || true
+              sleep 5
+              dump_ui "$name-after-monkey"
+              adb exec-out screencap -p > "$OUT/$name-after-monkey.png" 2>/dev/null || true
+
+              check_logcat "$name"
+              echo "::endgroup::"
+            }
+
+            # ---------------------------------------------------------- camera granted
+            adb shell pm grant "$PKG" android.permission.CAMERA || true
+            adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+            run_round granted "Point at a QR code or barcode"
+
+            # Deterministic create flow: deep link -> text -> generate -> save -> back.
+            adb shell am start -a android.intent.action.VIEW -d "scann://create" -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+            sleep 3
+            dump_ui granted-create
+            grep -q "Create QR Code" "$OUT/granted-create-ui.xml" 2>/dev/null \
+              || echo "::warning::[granted-create] Create screen title not found"
+
+            tap_text "Enter your text" || true
+            adb shell input text "ScannAudit" >/dev/null 2>&1 || true
+            adb shell input keyevent 4 >/dev/null 2>&1 || true
+            sleep 1
+            tap_text "Generate QR Code" || true
+            sleep 5
+            dump_ui granted-qr
+            if grep -q "Your QR Code" "$OUT/granted-qr-ui.xml" 2>/dev/null; then
+              tap_text "Save" || true
+              sleep 3
+              dump_ui granted-save
+              grep -q "Saved to Pictures/Scann" "$OUT/granted-save-ui.xml" 2>/dev/null \
+                || echo "::warning::[granted-save] save confirmation not found"
+              adb shell ls /sdcard/Pictures/Scann 2>/dev/null | grep -q "Scann_QR_" \
+                || echo "::warning::[granted-save] no file found in Pictures/Scann"
+              adb shell input keyevent 4 >/dev/null 2>&1 || true
+              sleep 2
+            else
+              echo "::warning::[granted-qr] generated QR result screen not found"
+            fi
+
+            tap_text "Settings" || true
+            sleep 2
+            dump_ui granted-settings
+            grep -q "Remove Ads" "$OUT/granted-settings-ui.xml" 2>/dev/null \
+              || echo "::warning::[granted-settings] Settings content not found"
+            adb shell am start -a android.intent.action.VIEW -d "scann://scan" -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+            sleep 3
+            check_logcat granted-navigation
+            echo "::endgroup::"
+
+            # ---------------------------------------------------------- camera denied
+            adb shell pm revoke "$PKG" android.permission.CAMERA || true
+            adb shell pm set-permission-flags "$PKG" android.permission.CAMERA user-set user-fixed || true
+            adb shell am force-stop "$PKG" || true
+            run_round denied "Camera access needed"
+
+            # The non-camera parts must keep working when camera permission is denied.
+            adb shell am start -a android.intent.action.VIEW -d "scann://create" -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+            sleep 3
+            dump_ui denied-create
+            grep -q "Create QR Code" "$OUT/denied-create-ui.xml" 2>/dev/null \
+              || echo "::warning::[denied-create] Create screen title not found"
+            tap_text "Settings" || true
+            sleep 2
+            dump_ui denied-settings
+            grep -q "Remove Ads" "$OUT/denied-settings-ui.xml" 2>/dev/null \
+              || echo "::warning::[denied-settings] Settings content not found"
+            adb shell am start -a android.intent.action.VIEW -d "scann://scan" -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+            sleep 3
+            check_logcat denied-navigation
+            echo "::endgroup::"
+
+            if [ "$fail" -ne 0 ]; then
+              echo "::error::$TARGET emulator audit found a crash or ANR"
+              exit 1
+            fi
+            echo "$TARGET emulator audit passed"
+
+      - name: Upload emulator artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scann-emulator-${{ matrix.target }}
+          path: emulator-${{ matrix.target }}/
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true
