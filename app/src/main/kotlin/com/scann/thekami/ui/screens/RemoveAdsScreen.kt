@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.scann.thekami.R
 import com.scann.thekami.model.AdFreePass
 import com.scann.thekami.model.PassPlan
+import com.scann.thekami.ui.adaptive.AdaptiveContentBox
 import com.scann.thekami.util.AppPreferences
 import com.scann.thekami.util.RewardedAdManager
 import com.scann.thekami.util.RewardedAdManager.Status as AdStatus
@@ -63,53 +64,54 @@ fun RemoveAdsScreen(
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-        ) {
-            Spacer(modifier = Modifier.height(16.dp))
-            StatusHeader(activeRemaining)
-            Spacer(modifier = Modifier.height(24.dp))
+        AdaptiveContentBox(modifier = Modifier.padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+            ) {
+                Spacer(modifier = Modifier.height(16.dp))
+                StatusHeader(activeRemaining)
+                Spacer(modifier = Modifier.height(24.dp))
 
-            Text(
-                text = if (isActive) "Add more time" else "Choose a pass",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (isActive) {
-                    "Earn another pass to extend your current expiry. The new time is added to what you have left."
-                } else {
-                    "Watch rewarded ads to earn temporary ad-free access. Finish all the ads for a pass and Scann stays free of ads until it expires."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (adStatus == AdStatus.Failed) {
-                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "No ad is available right now. Check your connection and try again.",
+                    text = if (isActive) "Add more time" else "Choose a pass",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (isActive) {
+                        "Earn another pass to extend your current expiry. The new time is added to what you have left."
+                    } else {
+                        "Watch rewarded ads to earn temporary ad-free access. Finish all the ads for a pass and Scann stays free of ads until it expires."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
+                if (adStatus == AdStatus.Failed) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "No ad is available right now. Check your connection and try again.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
 
-            AdFreePass.plans.forEach { option ->
-                PassOptionCard(
-                    option = option,
-                    isActive = isActive,
-                    watchedAds = progressFor(option.days),
-                    adStatus = adStatus,
-                    onWatchAd = { onWatchAd(option.days) },
-                    onRetry = onRetry
-                )
+                AdFreePass.plans.forEach { option ->
+                    PassOptionCard(
+                        option = option,
+                        isActive = isActive,
+                        watchedAds = progressFor(option.days),
+                        adStatus = adStatus,
+                        onWatchAd = { onWatchAd(option.days) },
+                        onRetry = onRetry
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
                 Spacer(modifier = Modifier.height(12.dp))
             }
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

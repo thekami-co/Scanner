@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.scann.thekami.model.ScanAction
 import com.scann.thekami.model.ScanResult
 import com.scann.thekami.model.ScanResultType
+import com.scann.thekami.ui.adaptive.AdaptiveContentBox
 
 private val CardContentPadding = 16.dp
 private val CardRadius = 16.dp
@@ -101,49 +102,50 @@ fun ResultScreen(
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp)
-        ) {
-            ResultHeader(scanResult.type.info())
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(CardRadius),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                )
+        AdaptiveContentBox(modifier = Modifier.padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
             ) {
-                SelectionContainer {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(CardContentPadding),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        scanResult.type.fields().forEach { (label, value) ->
-                            ResultField(label, value)
+                ResultHeader(scanResult.type.info())
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(CardRadius),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    )
+                ) {
+                    SelectionContainer {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(CardContentPadding),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            scanResult.type.fields().forEach { (label, value) ->
+                                ResultField(label, value)
+                            }
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                ResultActions(scanResult, onAction)
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = "Format: ${scanResult.format.replace('_', ' ')}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            ResultActions(scanResult, onAction)
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = "Format: ${scanResult.format.replace('_', ' ')}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
