@@ -398,25 +398,26 @@ fun ScannApp(
                                     onRemoveAdsClick = { overlay = Overlay.RemoveAds }
                                 )
                             }
+                        }
+                    }
 
-                            // The rail already shows the same tabs, so the bottom bar is
-                            // only composed for the compact (phone) layout.
-                            if (!useNavigationRail) {
-                                AnimatedVisibility(
-                                    visible = overlay is Overlay.None,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .zIndex(1f),
-                                    enter = overlayEnter,
-                                    exit = overlayExit
-                                ) {
-                                    BottomNavBar(
-                                        selectedTab = selectedTab,
-                                        onTabSelected = selectTab,
-                                        style = navStyle
-                                    )
-                                }
-                            }
+                    // The rail already shows the same tabs, so the bottom bar is only
+                    // composed for the compact (phone) layout. It sits outside the Row so
+                    // it keeps the same Box scope and stacking order as before.
+                    if (!useNavigationRail) {
+                        AnimatedVisibility(
+                            visible = overlay is Overlay.None,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .zIndex(1f),
+                            enter = overlayEnter,
+                            exit = overlayExit
+                        ) {
+                            BottomNavBar(
+                                selectedTab = selectedTab,
+                                onTabSelected = selectTab,
+                                style = navStyle
+                            )
                         }
                     }
 
