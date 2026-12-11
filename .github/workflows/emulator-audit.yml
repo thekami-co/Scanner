@@ -368,6 +368,21 @@ jobs:
       - name: Record release runtime dependency graph
         run: ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain
 
+      - name: Inspect transitive AAR consumer rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          CACHE="$HOME/.gradle/caches/modules-2/files-2.1"
+          for module in androidx.work/work-runtime androidx.work/work-runtime-ktx androidx.room/room-runtime androidx.startup/startup-runtime com.google.firebase/firebase-components com.google.mlkit/common com.google.android.gms/play-services-ads; do
+            while IFS= read -r -d '' aar; do
+              echo "=== Consumer rules: $aar ==="
+              unzip -Z1 "$aar" | grep -E '(^|/)(proguard|consumer-rules)[^/]*\.pro$' | while IFS= read -r rule; do
+                echo "--- $rule"
+                unzip -p "$aar" "$rule"
+              done || true
+            done < <(find "$CACHE/$module" -type f -name '*.aar' -print0 2>/dev/null || true)
+          done
+
       - name: Unit tests (debug)
         if: always()
         run: ./gradlew testDebugUnitTest --stacktrace
@@ -393,6 +408,7 @@ jobs:
     needs: build-release
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         target:
           - google_apis
@@ -473,8 +489,8 @@ jobs:
           target: ${{ matrix.target }}
           arch: x86_64
           profile: pixel_6
-          ram-size: 2048
-          heap-size: 512
+          ram-size: 3072
+          heap-size: 768
           cores: 2
           disable-animations: true
           emulator-options: >-

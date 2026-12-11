@@ -66,16 +66,16 @@ for match in re.finditer(r"FATAL EXCEPTION", text):
         print(block[:4000])
         bad = True
 
-if re.search(r"ANR in " + re.escape(package) + r"\b", text):
-    print(f"::error::[{name}] ANR for {package}")
-    bad = True
-
-if re.search(r"Input dispatching timed out.*" + re.escape(package), text, re.S):
-    print(f"::error::[{name}] input-dispatch timeout involving {package}")
-    bad = True
-
 for line in text.splitlines():
-    if "FATAL EXCEPTION" in line or "ANR in " + package in line:
+    is_package_anr = (
+        re.search(r"ANR in " + re.escape(package) + r"\b", line)
+        or ("am_anr" in line and package in line)
+        or ("Input dispatching timed out" in line and package in line)
+    )
+    if is_package_anr:
+        print(f"::error::[{name}] ANR for {package}: {line}")
+        bad = True
+    if "FATAL EXCEPTION" in line:
         print(line)
 
 sys.exit(1 if bad else 0)
