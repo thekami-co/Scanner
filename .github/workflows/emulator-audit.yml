@@ -3,6 +3,8 @@ name: Release Emulator Audit
 on:
   push:
     branches: [ test ]
+  pull_request:
+    branches: [ main, store ]
   workflow_dispatch:
 
 permissions:
@@ -228,8 +230,11 @@ jobs:
           for line in open(manifest, errors="replace"):
               m = re.match(r"\s*E: ([A-Za-z0-9_.-]+)", line)
               if m:
-                  if current == "meta-data" and meta_name == "com.google.firebase.components.ComponentRegistrar" and meta_value:
-                      meta_registrars.add(meta_value)
+                  if current == "meta-data" and meta_value:
+                      if meta_name == "com.google.firebase.components.ComponentRegistrar":
+                          meta_registrars.add(meta_value)
+                      elif meta_value.startswith((package + ".", "androidx.", "com.google.")):
+                          names.add(meta_value)
                   current = m.group(1)
                   meta_name = None
                   meta_value = None
@@ -245,8 +250,11 @@ jobs:
                       meta_name = value
                   elif key == "value":
                       meta_value = value
-          if current == "meta-data" and meta_name == "com.google.firebase.components.ComponentRegistrar" and meta_value:
-              meta_registrars.add(meta_value)
+          if current == "meta-data" and meta_value:
+              if meta_name == "com.google.firebase.components.ComponentRegistrar":
+                  meta_registrars.add(meta_value)
+              elif meta_value.startswith((package + ".", "androidx.", "com.google.")):
+                  names.add(meta_value)
 
           def resolve(name):
               if name.startswith("."):
@@ -259,11 +267,12 @@ jobs:
           registrars = sorted({resolve(n) for n in meta_registrars if n})
           # Some registrar metadata is rendered differently by aapt2 across build-tools
           # versions. Explicitly verify the known ML Kit registrar and WorkManager DB.
-          registrars.append("com.google.mlkit.common.internal.CommonComponentRegistrar")
+          if "com.google.mlkit.common.internal.CommonComponentRegistrar" not in registrars:
+              registrars.append("com.google.mlkit.common.internal.CommonComponentRegistrar")
           required = components + registrars + ["androidx.work.impl.WorkDatabase_Impl"]
           required = [c for c in required if c.startswith(("com.scann.", "androidx.", "com.google."))]
           print("Manifest components:", len(components))
-          print("ComponentRegistrar metadata:", len(registrars))
+          print("ComponentRegistrar classes verified:", len(registrars))
           for c in registrars:
               print("  registrar:", c)
 

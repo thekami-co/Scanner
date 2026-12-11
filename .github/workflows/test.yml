@@ -3,6 +3,8 @@ name: Test Build
 on:
   push:
     branches: [ test ]
+  pull_request:
+    branches: [ main, store ]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/test'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/test'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
