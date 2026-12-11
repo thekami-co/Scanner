@@ -213,6 +213,8 @@ jobs:
             unzip -q "$APK" 'classes*.dex' -d "$TMP/dex"
             "$BT/dexdump" "$TMP"/dex/classes*.dex > "$TMP/dex.txt"
             "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > "$TMP/manifest-tree.txt"
+            echo "=== CameraX metadata-holder manifest entry ===" | tee -a "$REPORT"
+            grep -n -B4 -A12 'MetadataHolderService' "$TMP/manifest-tree.txt" | tee -a "$REPORT" || true
             if ! python3 - "$TMP/manifest-tree.txt" "$TMP/dex.txt" "$MAPPING" "$USAGE" "$PACKAGE" <<'PY' 2>&1 | tee -a "$REPORT"
           import re
           import sys
@@ -231,9 +233,11 @@ jobs:
               m = re.match(r"\s*E: ([A-Za-z0-9_.-]+)", line)
               if m:
                   if current == "meta-data" and meta_value:
-                      if meta_name == "com.google.firebase.components.ComponentRegistrar":
+                      if meta_name and meta_name.startswith("com.google.firebase.components"):
                           meta_registrars.add(meta_value)
-                      elif meta_value.startswith((package + ".", "androidx.", "com.google.")):
+                      elif (meta_value.count(".") >= 2
+                            and meta_value != "com.google.firebase.components.ComponentRegistrar"
+                            and meta_value.startswith((package + ".", "androidx.", "com.google."))):
                           names.add(meta_value)
                   current = m.group(1)
                   meta_name = None
@@ -251,9 +255,11 @@ jobs:
                   elif key == "value":
                       meta_value = value
           if current == "meta-data" and meta_value:
-              if meta_name == "com.google.firebase.components.ComponentRegistrar":
+              if meta_name and meta_name.startswith("com.google.firebase.components"):
                   meta_registrars.add(meta_value)
-              elif meta_value.startswith((package + ".", "androidx.", "com.google.")):
+              elif (meta_value.count(".") >= 2
+                    and meta_value != "com.google.firebase.components.ComponentRegistrar"
+                    and meta_value.startswith((package + ".", "androidx.", "com.google."))):
                   names.add(meta_value)
 
           def resolve(name):
@@ -295,6 +301,20 @@ jobs:
                       return "\n".join(dex.splitlines()[i:i + 80])
               return None
 
+          def component_disabled(cls):
+              lines = open(manifest, errors="replace").read().splitlines()
+              for i, line in enumerate(lines):
+                  if cls not in line:
+                      continue
+                  start = max(0, i - 4)
+                  end = min(len(lines), i + 16)
+                  entry = "\n".join(lines[start:end])
+                  if re.search(r"E: service\b", entry) and re.search(
+                      r"android:enabled[^=]*=(?:false|0x0)", entry, re.I
+                  ):
+                      return True
+              return False
+
           failures = 0
           for cls in required:
               mapped = mapping_names.get(cls)
@@ -314,10 +334,13 @@ jobs:
                   block,
               )
               if not ctor or "PUBLIC" not in ctor.group(1):
-                  print(f"::error::{cls} has no public no-arg <init>()V in the packaged dex")
-                  print("--- dex excerpt ---")
-                  print(block[:12000])
-                  failures += 1
+                  if ctor and "PRIVATE" in ctor.group(1) and component_disabled(cls):
+                      print(f"Disabled manifest service {cls}: private no-arg constructor is not framework-invoked")
+                  else:
+                      print(f"::error::{cls} has no public no-arg <init>()V in the packaged dex")
+                      print("--- dex excerpt ---")
+                      print(block[:12000])
+                      failures += 1
 
           # Explicitly required by shortcuts.xml / notification PendingIntents.
           for cls in (package + ".MainActivity", package + ".tiles.ScanTileService", package + ".tiles.CreateTileService"):
