@@ -31,9 +31,8 @@ internal fun decideAdStart(adsInitialized: Boolean, isFreshLaunch: Boolean): AdS
 
 /**
  * All ad logic lives here.
- *  - App Open ad: cold start only, at most once every 2 hours.
- *  - Interstitial: after closing a scan result, every 3rd scan.
- *  - Never two ads within 3 minutes, never a scan ad within 2 minutes of the app-open ad.
+ *  - App Open ad: fresh launches, at most once every 20 minutes in release.
+ *  - Interstitial: after every 2nd closed scan result and on every QR generate.
  *  - Any load failure is silent: the app never waits for an ad.
  */
 object AdManager {
@@ -44,9 +43,7 @@ object AdManager {
     private const val KEY_SCAN_COUNTER = "scans_since_ad"
     private const val KEY_GEN_COUNTER = "gens_since_ad"
 
-    private val APP_OPEN_GAP_MS = if (BuildConfig.DEBUG) 30_000L else 60L * 60 * 1000
-    private const val AD_GAP_MS = 3L * 60 * 1000
-    private const val APP_OPEN_VS_SCAN_GAP_MS = 2L * 60 * 1000
+    private val APP_OPEN_GAP_MS = if (BuildConfig.DEBUG) 30_000L else 20L * 60 * 1000
     private const val SCANS_PER_AD = 2
     private const val GENS_PER_AD = 1
     private const val APP_OPEN_MAX_WAIT_MS = 8_000L
@@ -225,11 +222,11 @@ object AdManager {
         return ad
     }
 
-    /** Call when the user closes a scan result. Interstitial every 3rd scan. */
+    /** Call when the user closes a scan result. Interstitial every 2nd scan. */
     fun onScanResultClosed(activity: Activity) =
         countAndMaybeShow(activity, KEY_SCAN_COUNTER, SCANS_PER_AD)
 
-    /** Call when the user leaves a generated QR. Interstitial every 2nd one. */
+    /** Call when a QR is generated. Interstitial on every generation. */
     fun onQrGenerated(activity: Activity) =
         countAndMaybeShow(activity, KEY_GEN_COUNTER, GENS_PER_AD)
 
