@@ -13,7 +13,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -30,7 +29,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import com.scann.thekami.ui.adaptive.LocalScannWindowSize
 import com.scann.thekami.ui.components.bottomNavClearance
 import com.scann.thekami.ui.components.bottomNavHeight
 import kotlinx.coroutines.launch
@@ -180,94 +178,64 @@ fun QrResultScreen(
             SnackbarHost(snackbarHostState, modifier = Modifier.padding(bottom = bottomNavHeight()))
         }
     ) { padding ->
-        BoxWithConstraints(
+        Column(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
+                .padding(24.dp)
+                .padding(bottom = bottomNavClearance()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            val compact = LocalScannWindowSize.current.isCompactWidth
-            // fillMaxWidth(0.85f) sets min == max before widthIn runs, so the old
-            // widthIn caps were silently ignored. Resolve the real sizes here instead;
-            // short windows also cap the card by height so the actions stay visible.
-            // 48dp matches the 24dp LazyColumn content padding on each side.
-            val itemWidth = (maxWidth - 48.dp).coerceAtLeast(0.dp)
-            val availableWidth = itemWidth * 0.85f
-            val qrSide = if (compact) {
-                availableWidth
-            } else {
-                minOf(availableWidth, 360.dp, maxHeight * 0.55f)
-            }
-            val actionRowWidth = if (compact) availableWidth else minOf(availableWidth, 420.dp)
-
-            // Scrolls when a landscape/tablet viewport is too short, and keeps the QR
-            // centred when it fits.
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 24.dp,
-                    top = 24.dp,
-                    end = 24.dp,
-                    bottom = 24.dp + bottomNavClearance()
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+            // QR codes need a light quiet zone, so the card stays white in dark mode too
+            Surface(
+                shape = RoundedCornerShape(QrContainerRadius),
+                color = Color.White,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.85f)
+                    .aspectRatio(1f)
             ) {
-                item {
-                    // QR codes need a light quiet zone, so the card stays white in dark mode too
-                    Surface(
-                        shape = RoundedCornerShape(QrContainerRadius),
-                        color = Color.White,
-                        shadowElevation = 4.dp,
+                Box(contentAlignment = Alignment.Center) {
+                    Image(
+                        bitmap = imageBitmap,
+                        filterQuality = FilterQuality.None,
+                        contentDescription = "Generated QR Code",
                         modifier = Modifier
-                            .width(qrSide)
-                            .aspectRatio(1f)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Image(
-                                bitmap = imageBitmap,
-                                filterQuality = FilterQuality.None,
-                                contentDescription = "Generated QR Code",
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(QrContainerPadding)
-                            )
-                        }
-                    }
+                            .fillMaxSize()
+                            .padding(QrContainerPadding)
+                    )
                 }
+            }
 
-                item {
-                    Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(32.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(0.85f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = ::onSaveClick,
+                    shape = RoundedCornerShape(ActionButtonRadius),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Save")
                 }
-
-                item {
-                    Row(
-                        modifier = Modifier.width(actionRowWidth),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = ::onSaveClick,
-                            shape = RoundedCornerShape(ActionButtonRadius),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(56.dp)
-                        ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Save")
-                        }
-                        Button(
-                            onClick = ::shareQr,
-                            shape = RoundedCornerShape(ActionButtonRadius),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(56.dp)
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Share")
-                        }
-                    }
+                Button(
+                    onClick = ::shareQr,
+                    shape = RoundedCornerShape(ActionButtonRadius),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Share")
                 }
             }
         }

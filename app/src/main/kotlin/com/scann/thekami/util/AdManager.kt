@@ -11,7 +11,6 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
-import com.google.android.gms.ads.OnPaidEventListener
 import com.google.android.gms.ads.appopen.AppOpenAd
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
@@ -32,12 +31,9 @@ internal fun decideAdStart(adsInitialized: Boolean, isFreshLaunch: Boolean): AdS
 
 /**
  * All ad logic lives here.
- *  - App Open ad: cold start only, at most once per hour (30 s in debug).
- *  - Interstitial: after closing a scan result, every 2nd scan; after every
- *    generated QR.
- *  - Never two ads within 3 minutes, never a scan ad within 2 minutes of the
- *    app-open ad. Rewarded ads are user-initiated but still record their
- *    impression time so normal ads respect these gaps.
+ *  - App Open ad: cold start only, at most once every 2 hours.
+ *  - Interstitial: after closing a scan result, every 3rd scan.
+ *  - Never two ads within 3 minutes, never a scan ad within 2 minutes of the app-open ad.
  *  - Any load failure is silent: the app never waits for an ad.
  */
 object AdManager {
@@ -57,7 +53,6 @@ object AdManager {
     private const val INTERSTITIAL_TTL_MS = 50L * 60 * 1000
 
     private val adsInitialized = AtomicBoolean(false)
-    private val initializationStarted = AtomicBoolean(false)
     private var appStartElapsed = 0L
 
     private var interstitial: InterstitialAd? = null
@@ -77,14 +72,12 @@ object AdManager {
         if (BuildConfig.DEBUG) android.widget.Toast.makeText(app, "ads: $msg", android.widget.Toast.LENGTH_SHORT).show()
     }
 
+    private fun within(last: Long, now: Long, gap: Long) = last in 1..now && now - last < gap
+
     /** True while an ad-free pass is active: no normal ad is loaded or shown. */
     private fun passActive(app: Context): Boolean = AppPreferences.adFreePassStore(app).isAdFree()
 
-    /**
-     * True only after consent allows ads and [MobileAds.initialize] has actually
-     * completed. Rewarded preloading waits for this, so it never races the SDK
-     * initialization.
-     */
+    /** True once consent allows ads and the Mobile Ads SDK is initialized. */
     val adsReady: Boolean
         get() = adsInitialized.get()
 
@@ -122,15 +115,11 @@ object AdManager {
     }
 
     private fun initAds(activity: Activity, showAppOpen: Boolean) {
-        if (!initializationStarted.compareAndSet(false, true)) return
+        if (!adsInitialized.compareAndSet(false, true)) return
         val app = activity.applicationContext
         MobileAds.initialize(app) {
-            adsInitialized.set(true)
             activity.runOnUiThread {
                 loadInterstitial(app)
-                // Consent and initialization are complete: warm the rewarded ad
-                // now so opening Remove Ads does not wait for a cold request.
-                RewardedAdManager.preload(app)
                 if (showAppOpen) maybeShowAppOpen(activity, app)
             }
         }
@@ -156,20 +145,10 @@ object AdManager {
     // ------------------------------------------------------------- app open
 
     private fun maybeShowAppOpen(activity: Activity, app: Context) {
-        if (activity.isFinishing || activity.isDestroyed) return
         if (passActive(app)) { note(app, "app open skipped: ad-free pass"); return }
         val now = System.currentTimeMillis()
-        if (AdGapPolicy.within(prefs(app).getLong(KEY_LAST_APP_OPEN, 0L), now, APP_OPEN_GAP_MS)) {
+        if (within(prefs(app).getLong(KEY_LAST_APP_OPEN, 0L), now, APP_OPEN_GAP_MS)) {
             note(app, "app open skipped: gap")
-            return
-        }
-        if (AdGapPolicy.appOpenBlocked(
-                prefs(app).getLong(KEY_LAST_ANY_AD, 0L),
-                now,
-                AD_GAP_MS
-            )
-        ) {
-            note(app, "app open skipped: any-ad gap")
             return
         }
 
@@ -184,23 +163,9 @@ object AdManager {
                     val tooLate = SystemClock.elapsedRealtime() - loadStart > APP_OPEN_MAX_WAIT_MS
                     val visible = (activity as? LifecycleOwner)?.lifecycle?.currentState
                         ?.isAtLeast(Lifecycle.State.STARTED) == true
-                    if (tooLate || !visible || activity.isFinishing || activity.isDestroyed || adShowing) {
+                    if (tooLate || !visible || activity.isFinishing || adShowing) {
                         note(app, "app open skipped: late=$tooLate waited=${SystemClock.elapsedRealtime() - loadStart}ms visible=$visible")
                         return
-                    }
-                    // Another ad (for example a rewarded ad) may have been shown
-                    // while this one was loading.
-                    if (AdGapPolicy.appOpenBlocked(
-                            prefs(app).getLong(KEY_LAST_ANY_AD, 0L),
-                            System.currentTimeMillis(),
-                            AD_GAP_MS
-                        )
-                    ) {
-                        note(app, "app open skipped: any-ad gap")
-                        return
-                    }
-                    ad.onPaidEventListener = OnPaidEventListener { value ->
-                        AdRevenueMonitor.record(app, "app_open", BuildConfig.ADMOB_APP_OPEN_ID, value)
                     }
                     ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                         override fun onAdShowedFullScreenContent() {
@@ -225,21 +190,6 @@ object AdManager {
         )
     }
 
-    // --------------------------------------------------------- rewarded
-
-    /**
-     * A rewarded ad was actually shown. It is user-initiated, so it is never
-     * blocked by the normal-ad gaps, but it records the impression so an
-     * unrelated App Open or Interstitial waits for the existing gap.
-     */
-    fun noteRewardedAdShown(context: Context) {
-        val app = context.applicationContext
-        prefs(app).edit()
-            .putLong(KEY_LAST_ANY_AD, System.currentTimeMillis())
-            .apply()
-        adShownThisSession = true
-    }
-
     // --------------------------------------------------------- interstitial
 
     private fun loadInterstitial(app: Context) {
@@ -255,9 +205,6 @@ object AdManager {
                     interstitial = ad
                     interstitialLoadedAt = SystemClock.elapsedRealtime()
                     interstitialLoading = false
-                    ad.onPaidEventListener = OnPaidEventListener { value ->
-                        AdRevenueMonitor.record(app, "interstitial", BuildConfig.ADMOB_INTERSTITIAL_ID, value)
-                    }
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
@@ -278,11 +225,11 @@ object AdManager {
         return ad
     }
 
-    /** Call when the user closes a scan result. Interstitial every 2nd scan. */
+    /** Call when the user closes a scan result. Interstitial every 3rd scan. */
     fun onScanResultClosed(activity: Activity) =
         countAndMaybeShow(activity, KEY_SCAN_COUNTER, SCANS_PER_AD)
 
-    /** Call when the user leaves a generated QR. Interstitial every generation. */
+    /** Call when the user leaves a generated QR. Interstitial every 2nd one. */
     fun onQrGenerated(activity: Activity) =
         countAndMaybeShow(activity, KEY_GEN_COUNTER, GENS_PER_AD)
 
@@ -295,25 +242,13 @@ object AdManager {
 
         if (!adsInitialized.get() || count < perAd) return
 
-        val now = System.currentTimeMillis()
-        if (AdGapPolicy.normalAdBlocked(
-                p.getLong(KEY_LAST_ANY_AD, 0L),
-                p.getLong(KEY_LAST_APP_OPEN, 0L),
-                now,
-                AD_GAP_MS,
-                APP_OPEN_VS_SCAN_GAP_MS
-            )
-        ) {
-            note(app, "scan ad skipped: gap")
-            return
-        }
-
         val ad = freshInterstitial()
         if (ad == null) {
             loadInterstitial(app)
             return
         }
-        if (activity.isFinishing || activity.isDestroyed || adShowing) return
+        val now = System.currentTimeMillis()
+        if (activity.isFinishing || adShowing) return
 
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdShowedFullScreenContent() {
