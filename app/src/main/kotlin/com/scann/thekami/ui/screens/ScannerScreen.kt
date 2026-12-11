@@ -2,7 +2,6 @@ package com.scann.thekami.ui.screens
 
 import android.Manifest
 import android.app.Activity
-import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -40,10 +39,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -58,7 +55,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -67,7 +63,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -80,7 +75,6 @@ import com.scann.thekami.R
 import com.scann.thekami.camera.BarcodeAnalyzer
 import com.scann.thekami.camera.DetectedBox
 import com.scann.thekami.model.ScanResult
-import com.scann.thekami.ui.adaptive.LocalScannWindowSize
 import com.scann.thekami.ui.components.LocalAnimationsEnabled
 import com.scann.thekami.ui.components.bottomNavHeight
 import com.scann.thekami.util.GalleryScanner
@@ -102,31 +96,11 @@ import kotlin.math.roundToInt
 // Camera UI is always dark, whatever the app theme, so overlays use a fixed scrim
 private val ScanScrim = Color.Black.copy(alpha = 0.5f)
 private val ScanFrameSize = 260.dp
-private val MaxScanFrameSize = 420.dp
 private val DetectedPadding = 14.dp
 private val DetectedMinSide = 120.dp
 private val SuccessBadgeSize = 64.dp
 
 private const val TabAnimationMs = 220L
-
-/**
- * Side of the resting scan frame for the current viewport. Phones keep the original
- * 260dp frame; large windows scale it with the preview so the frame does not look lost
- * on a tablet and never exceeds the visible area.
- */
-internal fun scanFrameSize(
-    usableWidth: Dp,
-    usableHeight: Dp,
-    compactWidth: Boolean
-): Dp {
-    val basis = minOf(usableWidth, usableHeight)
-    val desired = if (compactWidth) {
-        ScanFrameSize
-    } else {
-        (basis * 0.55f).coerceIn(ScanFrameSize, MaxScanFrameSize)
-    }
-    return minOf(desired, basis * 0.9f)
-}
 
 @Composable
 fun ScannerScreen(
@@ -167,16 +141,6 @@ fun ScannerScreen(
 
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var showZoomIndicator by remember { mutableStateOf(false) }
-
-    // Low-RAM devices get a lighter 720p preview.
-    // Image analysis stays at 720p on every device, so detection quality is unchanged.
-    val isLowRamDevice = remember {
-        val activityManager =
-            context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val memoryInfo = ActivityManager.MemoryInfo().also { activityManager?.getMemoryInfo(it) }
-        activityManager?.isLowRamDevice == true ||
-            (memoryInfo.totalMem > 0 && memoryInfo.totalMem <= 2L * 1024 * 1024 * 1024)
-    }
 
     // COMPATIBLE (TextureView) so the tab fade animation also fades the camera
     val previewView = remember {
@@ -368,11 +332,8 @@ fun ScannerScreen(
         // Same 16:9 aspect for preview and analysis, so a point on the analysed
         // frame maps onto the preview without distortion. Analysis runs at a lower
         // resolution, which is plenty for codes and much lighter on weak devices.
-        val previewWidth = if (isLowRamDevice) 1280 else 1920
-        val previewHeight = if (isLowRamDevice) 720 else 1080
-
         val preview = Preview.Builder()
-            .setResolutionSelector(resolutionSelector(previewWidth, previewHeight))
+            .setResolutionSelector(resolutionSelector(1920, 1080))
             .build()
             .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 
@@ -396,27 +357,7 @@ fun ScannerScreen(
     val fadeInSpec = if (animations) fadeIn() else EnterTransition.None
     val fadeOutSpec = if (animations) fadeOut() else ExitTransition.None
 
-    BoxWithConstraints(modifier = modifier.background(Color.Black)) {
-        val windowSize = LocalScannWindowSize.current
-        val compactWidth = windowSize.isCompactWidth
-        val density = LocalDensity.current
-        val layoutDirection = LocalLayoutDirection.current
-        val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
-        // On large windows the rail already consumes the start inset, so the preview
-        // area starts after it and must not subtract it a second time.
-        val startInset = if (windowSize.useNavigationRail) {
-            0.dp
-        } else {
-            safeInsets.calculateStartPadding(layoutDirection)
-        }
-        val endInset = safeInsets.calculateEndPadding(layoutDirection)
-        val bottomInset = safeInsets.calculateBottomPadding() + bottomNavHeight()
-        val usableWidth = maxWidth - startInset - endInset
-        val usableHeight = maxHeight - bottomInset
-        val frameSizePx = with(density) {
-            scanFrameSize(usableWidth, usableHeight, compactWidth).toPx()
-        }
-
+    Box(modifier = modifier.background(Color.Black)) {
         if (hasCameraPermission) {
             AndroidView(
                 factory = { previewView },
@@ -425,22 +366,9 @@ fun ScannerScreen(
                     .onSizeChanged { viewSize = it }
             )
 
-            // The overlay covers the entire preview so detected positions, the frame and
-            // the canvas share one coordinate space. Insets only position the default
-            // frame and the controls, never the detection mapping.
-            ScanOverlay(
-                detectedRect = detectedRect,
-                success = showSuccessFlash,
-                animations = animations,
-                frameSizePx = frameSizePx,
-                startInsetPx = with(density) { startInset.toPx() },
-                endInsetPx = with(density) { endInset.toPx() },
-                bottomInsetPx = with(density) { bottomInset.toPx() },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Pinch-to-zoom and the camera controls stay in the area above the bottom
-            // bar so they keep their familiar phone placement.
+            // The preview runs behind the bottom nav; controls and the frame are laid out
+            // in the area above it. Both share the preview's top-left origin, so detected
+            // positions can be used here directly.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -448,6 +376,13 @@ fun ScannerScreen(
                     .padding(bottom = bottomNavHeight())
                     .transformable(state = transformState)
             ) {
+                ScanOverlay(
+                    detectedRect = detectedRect,
+                    success = showSuccessFlash,
+                    animations = animations,
+                    modifier = Modifier.fillMaxSize()
+                )
+
                 AnimatedVisibility(
                     visible = showZoomIndicator,
                     enter = fadeInSpec,
@@ -656,22 +591,14 @@ private fun ZoomIndicator(ratio: Float) {
 }
 
 /**
- * Corner brackets that rest in the centre of the usable preview area and, once a code
- * is detected, spring onto it. A check badge confirms the scan.
- *
- * The overlay spans the full preview so [detectedRect] (mapped in preview coordinates)
- * lands exactly on the code. [startInsetPx], [endInsetPx] and [bottomInsetPx] only
- * affect where the resting frame sits, which keeps the phone geometry unchanged.
+ * Corner brackets that rest in the centre of the screen and, once a code is detected,
+ * spring onto it. A check badge confirms the scan.
  */
 @Composable
 private fun ScanOverlay(
     detectedRect: Rect?,
     success: Boolean,
     animations: Boolean,
-    frameSizePx: Float,
-    startInsetPx: Float,
-    endInsetPx: Float,
-    bottomInsetPx: Float,
     modifier: Modifier = Modifier
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -680,11 +607,8 @@ private fun ScanOverlay(
     Box(modifier = modifier.onSizeChanged { size = it }) {
         if (size != IntSize.Zero) {
             val defaultRect = Rect(
-                center = Offset(
-                    x = (size.width - startInsetPx - endInsetPx) / 2f + startInsetPx,
-                    y = (size.height - bottomInsetPx) / 2f
-                ),
-                radius = frameSizePx / 2f
+                center = Offset(size.width / 2f, size.height / 2f),
+                radius = with(density) { ScanFrameSize.toPx() } / 2f
             )
             val target = detectedRect
                 ?.inflate(with(density) { DetectedPadding.toPx() })
@@ -825,57 +749,49 @@ private fun CameraPermissionPrompt(
     permanentlyDenied: Boolean,
     onAction: () -> Unit
 ) {
-    // Short landscape windows need to scroll; tall ones keep the centred phone layout.
-    BoxWithConstraints(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .navigationBarsPadding()
             .padding(bottom = bottomNavHeight())
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .heightIn(min = maxHeight)
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.size(64.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(64.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(R.drawable.hgi_scan),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(R.drawable.hgi_scan),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(32.dp)
+                )
             }
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = "Camera access needed",
-                style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Scann needs the camera to scan QR codes and barcodes.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            Button(
-                onClick = onAction,
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Text(if (permanentlyDenied) "Open settings" else "Grant permission")
-            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "Camera access needed",
+            style = MaterialTheme.typography.titleLarge,
+            color = Color.White,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Scann needs the camera to scan QR codes and barcodes.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = onAction,
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Text(if (permanentlyDenied) "Open settings" else "Grant permission")
         }
     }
 }

@@ -47,8 +47,6 @@ import com.scann.thekami.util.AdManager
 import com.scann.thekami.util.ReviewHelper
 import com.scann.thekami.BuildConfig
 import com.scann.thekami.R
-import com.scann.thekami.ui.adaptive.AdaptiveContentBox
-import com.scann.thekami.ui.adaptive.LocalScannWindowSize
 import com.scann.thekami.ui.components.bottomNavClearance
 import com.scann.thekami.util.AppPreferences
 import com.scann.thekami.util.AppSettings
@@ -69,9 +67,6 @@ fun SettingsScreen(
     removeAdsSubtitle: String = "Enjoy Scann without interruptions"
 ) {
     val context = LocalContext.current
-    // The side rail is mandatory on large windows, so the bottom-bar style toggle would
-    // be a dead switch there.
-    val useNavigationRail = LocalScannWindowSize.current.useNavigationRail
     var createNotificationEnabled by remember {
         mutableStateOf(NotificationController.isCreateNotificationEnabled(context))
     }
@@ -117,129 +112,126 @@ fun SettingsScreen(
             TopAppBar(title = { Text("Settings") })
         }
     ) { padding ->
-        AdaptiveContentBox(modifier = Modifier.padding(padding)) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = bottomNavClearance())
-            ) {
-                SectionLabel("Quick access")
-                SwitchRow(
-                    iconRes = R.drawable.hgi_notification,
-                    title = "Create QR shortcut",
-                    subtitle = "Adds a quick shortcut to create a QR code from your notifications",
-                    checked = createNotificationEnabled,
-                    onCheckedChange = ::onNotificationToggle
-                )
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = bottomNavClearance())
+        ) {
+            SectionLabel("Quick access")
+            SwitchRow(
+                iconRes = R.drawable.hgi_notification,
+                title = "Create QR shortcut",
+                subtitle = "Adds a quick shortcut to create a QR code from your notifications",
+                checked = createNotificationEnabled,
+                onCheckedChange = ::onNotificationToggle
+            )
 
-                SectionLabel("Appearance")
-                SettingsRow(
-                    iconRes = R.drawable.hgi_palette,
-                    title = "Theme",
-                    subtitle = if (settings.dynamicColor && AppPreferences.dynamicColorSupported) "Dynamic colors" else settings.theme.label,
-                    onClick = onThemeClick
-                )
-                if (!useNavigationRail) {
-                    SwitchRow(
-                        iconRes = R.drawable.hgi_nav_bar,
-                        title = "Floating navigation bar",
-                        subtitle = "Show a compact floating bar instead of docking it to the bottom",
-                        checked = settings.floatingNav,
-                        onCheckedChange = { onSettingsChange(settings.copy(floatingNav = it)) }
-                    )
-                }
-                SwitchRow(
-                    iconRes = R.drawable.hgi_animation,
-                    title = "Animations",
-                    subtitle = "Tab transitions and scan animations",
-                    checked = settings.animations,
-                    onCheckedChange = { onSettingsChange(settings.copy(animations = it)) }
-                )
+            SectionLabel("Appearance")
+            SettingsRow(
+                iconRes = R.drawable.hgi_palette,
+                title = "Theme",
+                subtitle = if (settings.dynamicColor && AppPreferences.dynamicColorSupported) "Dynamic colors" else settings.theme.label,
+                onClick = onThemeClick
+            )
+            SwitchRow(
+                iconRes = R.drawable.hgi_nav_bar,
+                title = "Floating navigation bar",
+                subtitle = "Show a compact floating bar instead of docking it to the bottom",
+                checked = settings.floatingNav,
+                onCheckedChange = { onSettingsChange(settings.copy(floatingNav = it)) }
+            )
+            SwitchRow(
+                iconRes = R.drawable.hgi_animation,
+                title = "Animations",
+                subtitle = "Tab transitions and scan animations",
+                checked = settings.animations,
+                onCheckedChange = { onSettingsChange(settings.copy(animations = it)) }
+            )
 
-                SectionLabel("Ads")
-                SettingsRow(
-                    iconRes = R.drawable.hgi_check_circle,
-                    title = "Remove Ads",
-                    subtitle = removeAdsSubtitle,
-                    onClick = onRemoveAdsClick
-                )
+            SectionLabel("Ads")
+            SettingsRow(
+                iconRes = R.drawable.hgi_check_circle,
+                title = "Remove Ads",
+                subtitle = removeAdsSubtitle,
+                onClick = onRemoveAdsClick
+            )
 
-                SectionLabel("About")
-                SettingsRow(
-                    iconRes = R.drawable.hgi_info,
-                    title = "About Scann",
-                    subtitle = "Version ${BuildConfig.VERSION_NAME}",
-                    onClick = onAboutClick
-                )
-                SettingsRow(
-                    iconRes = R.drawable.hgi_star,
-                    title = "Rate Scann",
-                    subtitle = "Enjoying the app? Leave us a rating",
-                    onClick = ::launchInAppReview
-                )
+            SectionLabel("About")
+            SettingsRow(
+                iconRes = R.drawable.hgi_info,
+                title = "About Scann",
+                subtitle = "Version ${BuildConfig.VERSION_NAME}",
+                onClick = onAboutClick
+            )
+            SettingsRow(
+                iconRes = R.drawable.hgi_star,
+                title = "Rate Scann",
+                subtitle = "Enjoying the app? Leave us a rating",
+                onClick = ::launchInAppReview
+            )
+            SettingsRow(
+                iconRes = R.drawable.hgi_privacy,
+                title = "Privacy Policy",
+                subtitle = "How we handle your data",
+                onClick = { openUrl("https://blog.thekami.tech/posts/scann/") }
+            )
+
+            if (AdManager.privacyOptionsRequired(context)) {
                 SettingsRow(
                     iconRes = R.drawable.hgi_privacy,
-                    title = "Privacy Policy",
-                    subtitle = "How we handle your data",
-                    onClick = { openUrl("https://blog.thekami.tech/posts/scann/") }
+                    title = "Ad privacy settings",
+                    subtitle = "Change your ad consent choices",
+                    onClick = { (context as? Activity)?.let { AdManager.showPrivacyOptions(it) } }
                 )
+            }
 
-                if (AdManager.privacyOptionsRequired(context)) {
-                    SettingsRow(
-                        iconRes = R.drawable.hgi_privacy,
-                        title = "Ad privacy settings",
-                        subtitle = "Change your ad consent choices",
-                        onClick = { (context as? Activity)?.let { AdManager.showPrivacyOptions(it) } }
-                    )
+            SectionLabel("Follow us")
+            Row(
+                modifier = Modifier.padding(horizontal = ScreenPadding),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SocialIconButton(R.drawable.ic_linkedin, "LinkedIn") {
+                    openUrl("https://www.linkedin.com/company/thekamiofficial")
                 }
-
-                SectionLabel("Follow us")
-                Row(
-                    modifier = Modifier.padding(horizontal = ScreenPadding),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SocialIconButton(R.drawable.ic_linkedin, "LinkedIn") {
-                        openUrl("https://www.linkedin.com/company/thekamiofficial")
-                    }
-                    SocialIconButton(R.drawable.ic_discord, "Discord") {
-                        openUrl("https://www.thekami.tech/discord/")
-                    }
-                    SocialIconButton(R.drawable.ic_github, "GitHub") {
-                        openUrl("https://github.com/thekami-dev")
-                    }
+                SocialIconButton(R.drawable.ic_discord, "Discord") {
+                    openUrl("https://www.thekami.tech/discord/")
                 }
+                SocialIconButton(R.drawable.ic_github, "GitHub") {
+                    openUrl("https://github.com/thekami-dev")
+                }
+            }
 
-                SectionLabel("More from TheKami")
-                SettingsRow(
-                    iconRes = R.drawable.hgi_apps,
-                    title = "More apps by TheKami",
-                    subtitle = "Explore our other apps on Play Store",
-                    onClick = {
-                        openUrl("https://play.google.com/store/apps/dev?id=8580703469843686933")
-                    }
+            SectionLabel("More from TheKami")
+            SettingsRow(
+                iconRes = R.drawable.hgi_apps,
+                title = "More apps by TheKami",
+                subtitle = "Explore our other apps on Play Store",
+                onClick = {
+                    openUrl("https://play.google.com/store/apps/dev?id=8580703469843686933")
+                }
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 32.dp, bottom = 24.dp)
+                    .clickable(role = Role.Button) { openUrl("https://www.thekami.tech") }
+            ) {
+                Text(
+                    text = "Made by",
+                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 32.dp, bottom = 24.dp)
-                        .clickable(role = Role.Button) { openUrl("https://www.thekami.tech") }
-                ) {
-                    Text(
-                        text = "Made by",
-                        style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    AsyncImage(
-                        model = "https://www.thekami.tech/logo.png",
-                        contentDescription = "TheKami",
-                        modifier = Modifier.height(15.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.width(6.dp))
+                AsyncImage(
+                    model = "https://www.thekami.tech/logo.png",
+                    contentDescription = "TheKami",
+                    modifier = Modifier.height(15.dp)
+                )
             }
         }
     }
@@ -439,35 +431,33 @@ fun ThemeScreen(
     onBack: () -> Unit
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        AdaptiveContentBox {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .verticalScroll(rememberScrollState())
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(painter = painterResource(id = R.drawable.hgi_back), contentDescription = "Back")
-                    }
-                    Text(text = "Theme", style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = onBack) {
+                    Icon(painter = painterResource(id = R.drawable.hgi_back), contentDescription = "Back")
                 }
-                ThemeRow(
-                    selected = if (settings.dynamicColor && AppPreferences.dynamicColorSupported) null else settings.theme,
-                    onSelect = { onSettingsChange(settings.copy(theme = it, dynamicColor = false)) }
+                Text(text = "Theme", style = MaterialTheme.typography.titleLarge)
+            }
+            ThemeRow(
+                selected = if (settings.dynamicColor && AppPreferences.dynamicColorSupported) null else settings.theme,
+                onSelect = { onSettingsChange(settings.copy(theme = it, dynamicColor = false)) }
+            )
+            if (AppPreferences.dynamicColorSupported) {
+                SwitchRow(
+                    iconRes = R.drawable.hgi_palette,
+                    title = "Dynamic colors",
+                    subtitle = "Match the app to your wallpaper colors",
+                    checked = settings.dynamicColor,
+                    onCheckedChange = { onSettingsChange(settings.copy(dynamicColor = it)) }
                 )
-                if (AppPreferences.dynamicColorSupported) {
-                    SwitchRow(
-                        iconRes = R.drawable.hgi_palette,
-                        title = "Dynamic colors",
-                        subtitle = "Match the app to your wallpaper colors",
-                        checked = settings.dynamicColor,
-                        onCheckedChange = { onSettingsChange(settings.copy(dynamicColor = it)) }
-                    )
-                }
             }
         }
     }

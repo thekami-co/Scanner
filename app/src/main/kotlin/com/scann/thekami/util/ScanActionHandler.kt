@@ -133,14 +133,11 @@ object ScanActionHandler {
                     )
                 }
 
-                // Android 11+ package visibility can make resolveActivity() return null
-                // even when Settings can handle this intent. Launch directly and fall
-                // back to copying the network details only if the launch really fails.
-                try {
+                if (intent.resolveActivity(context.packageManager) != null) {
                     context.startActivity(intent)
-                } catch (e: android.content.ActivityNotFoundException) {
+                } else {
                     copyToClipboard(context, password ?: ssid)
-                    toast(context, "Could not open Wi-Fi settings. Network details copied instead.")
+                    toast(context, "Could not open Wi-Fi settings. Password copied instead.")
                 }
             } catch (e: Exception) {
                 copyToClipboard(context, password ?: ssid)
