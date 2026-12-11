@@ -17,8 +17,8 @@ class QrContentEncoderTest {
     @Test
     fun encodeContactEscapesVCardSpecialCharactersAndNewlines() {
         assertEquals(
-            "BEGIN:VCARD\nVERSION:3.0\nN:Doe\\, Jane\\; Jr.\\nSecond\\\\Name\\n" +
-                "FN:Doe\\, Jane\\; Jr.\\nSecond\\\\Name\\n" +
+            "BEGIN:VCARD\nVERSION:3.0\nN:Doe\\, Jane\\; Jr.\\nSecond\\\\Name\n" +
+                "FN:Doe\\, Jane\\; Jr.\\nSecond\\\\Name\n" +
                 "ORG:Sales\\, East\\; R&D\\nHQ\\\\Office\nEND:VCARD",
             QrContentEncoder.encodeContact(
                 "Doe, Jane; Jr.\nSecond\\Name",
