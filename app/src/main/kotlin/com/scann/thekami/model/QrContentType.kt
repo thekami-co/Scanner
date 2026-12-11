@@ -47,10 +47,13 @@ object QrContentEncoder {
         val builder = StringBuilder()
         builder.append("BEGIN:VCARD\n")
         builder.append("VERSION:3.0\n")
-        if (name.isNotBlank()) builder.append("N:$name\nFN:$name\n")
-        if (phone.isNotBlank()) builder.append("TEL:$phone\n")
-        if (email.isNotBlank()) builder.append("EMAIL:$email\n")
-        if (organization.isNotBlank()) builder.append("ORG:$organization\n")
+        if (name.isNotBlank()) {
+            val escapedName = escapeVCard(name)
+            builder.append("N:$escapedName\nFN:$escapedName\n")
+        }
+        if (phone.isNotBlank()) builder.append("TEL:${escapeVCard(phone)}\n")
+        if (email.isNotBlank()) builder.append("EMAIL:${escapeVCard(email)}\n")
+        if (organization.isNotBlank()) builder.append("ORG:${escapeVCard(organization)}\n")
         builder.append("END:VCARD")
         return builder.toString()
     }
@@ -68,11 +71,19 @@ object QrContentEncoder {
 
     fun encodeSms(number: String, message: String): String {
         return if (message.isNotBlank()) {
-            "smsto:$number:$message"
+            "smsto:$number:${java.net.URLEncoder.encode(message, "UTF-8").replace("+", "%20")}"
         } else {
             "smsto:$number"
         }
     }
+
+    private fun escapeVCard(value: String): String = value
+        .replace("\\", "\\\\")
+        .replace("\r\n", "\\n")
+        .replace("\r", "\\n")
+        .replace("\n", "\\n")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
 
     private fun escape(value: String): String {
         return value
@@ -80,5 +91,6 @@ object QrContentEncoder {
             .replace(";", "\\;")
             .replace(",", "\\,")
             .replace(":", "\\:")
+            .replace("\"", "\\\"")
     }
 }

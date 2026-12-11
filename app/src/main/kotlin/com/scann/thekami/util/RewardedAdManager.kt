@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import java.lang.ref.WeakReference
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,7 +16,7 @@ import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.scann.thekami.BuildConfig
 
-/** Cached rewarded ads older than this are discarded and reloaded on the next tap. */
+/** Cached rewarded ads older than this are discarded and reloaded on tap. */
 internal const val REWARDED_AD_TTL_MS = 50L * 60 * 1000
 
 /** True when an ad loaded at [loadedAt] is too old to show at [nowElapsed]. */
@@ -37,9 +38,13 @@ object RewardedAdManager {
 
     private var rewardedAd: RewardedAd? = null
     private var loadedAt = 0L
+    private var pendingShow: PendingShow? = null
+
+    private data class PendingShow(val activity: WeakReference<Activity>, val days: Int)
 
     /** Starts a load unless one is running or an ad is ready. Also serves as "retry". */
     fun load(context: Context) {
+        applicationContext = context.applicationContext
         if (status == Status.Loading || status == Status.Ready || status == Status.Showing) return
         if (!AdManager.adsReady) {
             status = Status.Failed
@@ -55,26 +60,33 @@ object RewardedAdManager {
                     rewardedAd = ad
                     loadedAt = SystemClock.elapsedRealtime()
                     status = Status.Ready
+                    val pending = pendingShow
+                    pendingShow = null
+                    pending?.let { request ->
+                        request.activity.get()?.takeUnless { it.isFinishing }
+                            ?.let { show(it, request.days) }
+                    }
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     Log.w(TAG, "Rewarded load failed: ${error.code} ${error.message}")
                     rewardedAd = null
+                    pendingShow = null
                     status = Status.Failed
                 }
             }
         )
     }
 
-    /** Shows the loaded ad for the plan of [days] days. Ignored unless an ad is ready. */
+    /** Shows the ad for [days], reloading a stale cache and honoring that tap. */
     fun show(activity: Activity, days: Int) {
         if (status != Status.Ready || activity.isFinishing) return
         val ad = rewardedAd
         if (ad == null || isRewardedAdExpired(loadedAt, SystemClock.elapsedRealtime())) {
             rewardedAd = null
+            pendingShow = PendingShow(WeakReference(activity), days)
             status = Status.Idle
-            // The button was shown as ready, so the first tap must not be a silent no-op:
-            // start a visible reload and let the user tap again once it is ready.
+            // Keep this tap pending while the UI shows Loading; load completion shows it.
             load(activity.applicationContext)
             return
         }
@@ -98,5 +110,13 @@ object RewardedAdManager {
     private fun finished() {
         rewardedAd = null
         status = Status.Idle
+        val app = applicationContext ?: return
+        if (!AppPreferences.adFreePassStore(app).isAdFree()) load(app)
+    }
+
+    private var applicationContext: Context? = null
+
+    fun cancelPendingShow() {
+        pendingShow = null
     }
 }

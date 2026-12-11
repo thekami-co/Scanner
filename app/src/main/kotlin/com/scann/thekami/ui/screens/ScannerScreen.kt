@@ -77,6 +77,7 @@ import com.scann.thekami.camera.DetectedBox
 import com.scann.thekami.model.ScanResult
 import com.scann.thekami.ui.components.LocalAnimationsEnabled
 import com.scann.thekami.ui.components.bottomNavHeight
+import com.scann.thekami.util.AppPreferences
 import com.scann.thekami.util.GalleryScanner
 import com.scann.thekami.util.Haptics
 import kotlinx.coroutines.delay
@@ -106,6 +107,7 @@ private const val TabAnimationMs = 220L
 fun ScannerScreen(
     modifier: Modifier = Modifier,
     isActive: Boolean = true,
+    onRemoveAdsClick: () -> Unit,
     onBarcodeScanned: (ScanResult) -> Unit
 ) {
     val context = LocalContext.current
@@ -114,6 +116,9 @@ fun ScannerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val animations = LocalAnimationsEnabled.current
     val coroutineScope = rememberCoroutineScope()
+    val passStore = remember(context) { AppPreferences.adFreePassStore(context) }
+    var passState by remember { mutableStateOf(passStore.load()) }
+    var passCheckTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var pendingScanJob by remember { mutableStateOf<Job?>(null) }
     var galleryScanJob by remember { mutableStateOf<Job?>(null) }
     val isActiveState by rememberUpdatedState(isActive)
@@ -138,6 +143,21 @@ fun ScannerScreen(
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var isProcessingGalleryImage by remember { mutableStateOf(false) }
     var galleryScanFailed by remember { mutableStateOf(false) }
+
+    DisposableEffect(passStore) {
+        val stop = passStore.observe { passState = passStore.load() }
+        onDispose(stop)
+    }
+
+    LaunchedEffect(passState.expiryMillis) {
+        while (passState.expiryMillis > System.currentTimeMillis()) {
+            val remaining = passState.expiryMillis - System.currentTimeMillis()
+            delay(remaining.coerceAtMost(60_000L))
+            passCheckTime = System.currentTimeMillis()
+        }
+        passCheckTime = System.currentTimeMillis()
+    }
+    val isAdFree = passState.isActive(passCheckTime)
 
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var showZoomIndicator by remember { mutableStateOf(false) }
@@ -246,12 +266,16 @@ fun ScannerScreen(
     }
 
     fun openAppSettings() {
-        context.startActivity(
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", context.packageName, null)
+        try {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null)
+                )
             )
-        )
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(context, "Could not open settings", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -448,6 +472,27 @@ fun ScannerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (hasCameraPermission) ScanHint()
+            if (!isAdFree) {
+                Surface(
+                    onClick = onRemoveAdsClick,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.hgi_check_circle),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Remove Ads", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
             AnimatedVisibility(
                 visible = galleryScanFailed,
                 enter = fadeInSpec,
