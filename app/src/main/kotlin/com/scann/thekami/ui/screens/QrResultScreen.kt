@@ -142,6 +142,9 @@ fun QrResultScreen(
     fun shareQr() {
         try {
             val shareDir = File(context.cacheDir, "qr_share").apply { mkdirs() }
+            val expiry = System.currentTimeMillis() - 60L * 60 * 1000
+            shareDir.listFiles()?.filter { it.isFile && it.lastModified() < expiry }
+                ?.forEach { it.delete() }
             val file = File(shareDir, "scann_qr_${UUID.randomUUID()}.png")
             FileOutputStream(file).use { out ->
                 qrBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
