@@ -117,6 +117,7 @@ object AdManager {
         MobileAds.initialize(app) {
             activity.runOnUiThread {
                 loadInterstitial(app)
+                if (!passActive(app)) RewardedAdManager.load(app)
                 if (showAppOpen) maybeShowAppOpen(activity, app)
             }
         }
