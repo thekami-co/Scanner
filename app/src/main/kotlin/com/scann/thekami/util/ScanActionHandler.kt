@@ -45,17 +45,26 @@ object ScanActionHandler {
     }
 
     private fun copyToClipboard(context: Context, text: String) {
-        val clipboard = ContextCompat.getSystemService(context, ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Scann", text))
-        toast(context, "Copied to clipboard")
+        try {
+            val clipboard = ContextCompat.getSystemService(context, ClipboardManager::class.java)
+                ?: throw IllegalStateException("Clipboard unavailable")
+            clipboard.setPrimaryClip(ClipData.newPlainText("Scann", text))
+            toast(context, "Copied to clipboard")
+        } catch (e: Exception) {
+            toast(context, "Could not copy text")
+        }
     }
 
     private fun shareText(context: Context, text: String) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share via"))
+        } catch (e: Exception) {
+            toast(context, "Could not share text")
         }
-        context.startActivity(Intent.createChooser(intent, "Share via"))
     }
 
     private fun callPhone(context: Context, number: String) {

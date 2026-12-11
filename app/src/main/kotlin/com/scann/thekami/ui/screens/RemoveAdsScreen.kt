@@ -208,7 +208,10 @@ fun RemoveAdsRoute(onBack: () -> Unit) {
     DisposableEffect(store) {
         val stop = store.observe { state = store.load() }
         state = store.load()
-        onDispose(stop)
+        onDispose {
+            stop()
+            RewardedAdManager.cancelPendingShow()
+        }
     }
 
     // Re-key on the expiry so activation or extension refreshes "now" immediately.

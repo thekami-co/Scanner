@@ -352,6 +352,7 @@ fun ScannApp(
                         ScannerScreen(
                             isActive = selectedTab == NavTab.SCAN && overlay is Overlay.None,
                             modifier = Modifier.fillMaxSize(),
+                            onRemoveAdsClick = { overlay = Overlay.RemoveAds },
                             onBarcodeScanned = { result ->
                                 AppPreferences.recordSuccessfulScan(context)
                                 overlay = Overlay.Result(result)

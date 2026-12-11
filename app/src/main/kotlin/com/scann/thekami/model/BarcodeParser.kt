@@ -32,10 +32,9 @@ object BarcodeParser {
                 message = barcode.sms?.message
             )
 
-            Barcode.TYPE_GEO -> ScanResultType.Location(
-                latitude = barcode.geoPoint?.lat ?: 0.0,
-                longitude = barcode.geoPoint?.lng ?: 0.0
-            )
+            Barcode.TYPE_GEO -> barcode.geoPoint?.let { point ->
+                ScanResultType.Location(point.lat, point.lng)
+            } ?: ScanResultType.Unknown(raw)
 
             Barcode.TYPE_WIFI -> ScanResultType.WifiNetwork(
                 ssid = barcode.wifi?.ssid ?: "",
