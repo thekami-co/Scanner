@@ -1,6 +1,7 @@
 package com.scann.thekami.util
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
@@ -14,12 +15,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 object GalleryScanner {
+    private const val FALLBACK_MAX_SIDE = 1_600
 
     suspend fun scanImage(context: Context, uri: Uri): ScanResult? = try {
         val inputImage = withContext(Dispatchers.IO) {
             InputImage.fromFilePath(context, uri)
         }
-        suspendCancellableCoroutine { continuation ->
+        val primary = suspendCancellableCoroutine<ScanResult?> { continuation ->
             val scanner = BarcodeScanning.getClient()
             val closed = AtomicBoolean(false)
             fun closeScanner() {
@@ -47,9 +49,27 @@ object GalleryScanner {
                 if (continuation.isActive) continuation.resume(null)
             }
         }
+        primary ?: decodeStillImage(context, uri)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         null
+    }
+
+    private suspend fun decodeStillImage(context: Context, uri: Uri): ScanResult? {
+        val bitmap = withContext(Dispatchers.IO) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > FALLBACK_MAX_SIDE) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            GalleryBarcodeDecoder.decode(pixels, bitmap.width, bitmap.height)
+        }
     }
 }

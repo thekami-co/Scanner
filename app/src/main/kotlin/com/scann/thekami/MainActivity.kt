@@ -360,7 +360,7 @@ fun ScannApp(
                         )
                     }
                     TabLayer(visible = selectedTab == NavTab.CREATE, composed = selectedTab == NavTab.CREATE || NavTab.CREATE in visitedTabs) {
-                        GeneratorScreen()
+                        GeneratorScreen(isActive = selectedTab == NavTab.CREATE && overlay is Overlay.None)
                     }
                     TabLayer(visible = selectedTab == NavTab.SETTINGS, composed = selectedTab == NavTab.SETTINGS || NavTab.SETTINGS in visitedTabs) {
                         SettingsScreen(
