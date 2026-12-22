@@ -80,6 +80,7 @@ import com.scann.thekami.ui.components.bottomNavHeight
 import com.scann.thekami.util.AppPreferences
 import com.scann.thekami.util.GalleryScanner
 import com.scann.thekami.util.Haptics
+import com.scann.thekami.util.SubscriptionManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -157,7 +158,8 @@ fun ScannerScreen(
         }
         passCheckTime = System.currentTimeMillis()
     }
-    val isAdFree = passState.isActive(passCheckTime)
+    val subscription by SubscriptionManager.state.collectAsState()
+    val isAdFree = subscription.entitlement.blocksAds(passState.isActive(passCheckTime))
 
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var showZoomIndicator by remember { mutableStateOf(false) }
