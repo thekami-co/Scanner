@@ -1,6 +1,7 @@
 package com.scann.thekami.util
 
 import com.scann.thekami.model.AdFreePass
+import com.scann.thekami.model.AdEntitlement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -95,5 +96,15 @@ class RewardClaimTest {
         earn(store, 3, 3)
         assertFalse(store.isAdFree(now + 3 * day))
         assertFalse(store.isAdFree(now + 4 * day))
+    }
+
+    @Test
+    fun existingPassAndSubscriptionRemainIndependent() {
+        val store = newStore()
+        earn(store, 3, 3)
+        val subscription = AdEntitlement(subscribed = true)
+        assertTrue(subscription.reconcile(AdEntitlement()).blocksAds(store.isAdFree(now)))
+        assertTrue(subscription.blocksAds(store.isAdFree(now + 3 * day)))
+        assertFalse(subscription.reconcile(AdEntitlement()).blocksAds(store.isAdFree(now + 3 * day)))
     }
 }

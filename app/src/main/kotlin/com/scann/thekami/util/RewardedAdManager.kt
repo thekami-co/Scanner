@@ -25,6 +25,7 @@ internal fun isRewardedAdExpired(loadedAt: Long, nowElapsed: Long): Boolean =
 
 /**
  * Rewarded ads for the ad-free pass. Separate from [AdManager], which keeps all normal ads.
+ * Retained for the legacy pass. The app no longer offers rewards or preloads them.
  * Progress changes only inside the SDK's reward callback, through [RewardClaim].
  */
 object RewardedAdManager {
@@ -44,7 +45,6 @@ object RewardedAdManager {
 
     /** Starts a load unless one is running or an ad is ready. Also serves as "retry". */
     fun load(context: Context) {
-        applicationContext = context.applicationContext
         if (status == Status.Loading || status == Status.Ready || status == Status.Showing) return
         if (!AdManager.adsReady) {
             status = Status.Failed
@@ -110,11 +110,7 @@ object RewardedAdManager {
     private fun finished() {
         rewardedAd = null
         status = Status.Idle
-        val app = applicationContext ?: return
-        if (!AppPreferences.adFreePassStore(app).isAdFree()) load(app)
     }
-
-    private var applicationContext: Context? = null
 
     fun cancelPendingShow() {
         pendingShow = null

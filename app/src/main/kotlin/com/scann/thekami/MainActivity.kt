@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.lifecycleScope
 import com.scann.thekami.model.ScanAction
 import com.scann.thekami.model.ScanResult
 import com.scann.thekami.model.ScanResultType
@@ -58,8 +59,10 @@ import com.scann.thekami.util.Haptics
 import com.scann.thekami.util.NotificationController
 import com.scann.thekami.util.ReviewHelper
 import com.scann.thekami.util.ScanActionHandler
+import com.scann.thekami.util.SubscriptionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
 
@@ -68,7 +71,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        AdManager.start(this, isFreshLaunch = savedInstanceState == null)
+        SubscriptionManager.initialize(this)
+        lifecycleScope.launch {
+            // On a reinstall there may be nothing cached yet. Give Play a chance to restore
+            // ownership before requesting app-open ads; a failed check uses the cached state.
+            SubscriptionManager.state.first { it.initialCheckComplete }
+            AdManager.start(this@MainActivity, isFreshLaunch = savedInstanceState == null)
+        }
         pendingDeepLinkTab = if (savedInstanceState == null) resolveDeepLinkTab(intent) else null
         setContent {
             ScannApp(
@@ -76,6 +85,11 @@ class MainActivity : ComponentActivity() {
                 onDeepLinkConsumed = { pendingDeepLinkTab = null }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        SubscriptionManager.refreshPurchases()
     }
 
     override fun onNewIntent(intent: Intent) {
