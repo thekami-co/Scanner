@@ -2,6 +2,8 @@ package com.scann.thekami.model
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.GregorianCalendar
+import java.util.TimeZone
 
 class AdEntitlementTest {
     @Test fun activeSubscriptionOrRewardedPassBlocksAds() {
@@ -41,13 +43,45 @@ class AdEntitlementTest {
         assertEquals(purchased, update.reconcile(purchased))
     }
 
-    @Test fun planOrderAndPeriodsMatchThePrepaidCatalog() {
-        assertEquals(listOf("weekly", "monthly", "yearly"), PrepaidPlan.entries.map { it.basePlanId })
-        assertTrue(PrepaidPlan.WEEKLY.matchesPeriod("P1W"))
-        assertTrue(PrepaidPlan.WEEKLY.matchesPeriod("P7D"))
-        assertTrue(PrepaidPlan.MONTHLY.matchesPeriod("P1M"))
-        assertTrue(PrepaidPlan.YEARLY.matchesPeriod("P1Y"))
-        assertFalse(PrepaidPlan.MONTHLY.matchesPeriod("P4W"))
-        assertFalse(PrepaidPlan.YEARLY.matchesPeriod("P1M"))
+    @Test fun visiblePlansExcludeBothLegacyBasePlans() {
+        assertEquals(listOf("weekly", "monthly-auto", "yearly-auto"), PremiumPlan.offers.map { it.basePlanId })
+        assertFalse(PremiumPlan.WEEKLY.autoRenewing)
+        assertTrue(PremiumPlan.MONTHLY.autoRenewing)
+        assertTrue(PremiumPlan.YEARLY.autoRenewing)
+        assertEquals(PremiumPlan.LEGACY_MONTHLY, PremiumPlan.fromBasePlanId("monthly"))
+        assertEquals(PremiumPlan.LEGACY_YEARLY, PremiumPlan.fromBasePlanId("yearly"))
+        assertNull(PremiumPlan.fromBasePlanId("unknown"))
+        assertTrue(PremiumPlan.WEEKLY.matchesPeriod("P1W"))
+        assertTrue(PremiumPlan.WEEKLY.matchesPeriod("P7D"))
+        assertTrue(PremiumPlan.MONTHLY.matchesPeriod("P1M"))
+        assertTrue(PremiumPlan.YEARLY.matchesPeriod("P1Y"))
+        assertFalse(PremiumPlan.MONTHLY.matchesPeriod("P4W"))
+        assertFalse(PremiumPlan.YEARLY.matchesPeriod("P1M"))
+    }
+
+    @Test fun estimateUsesCalendarMonthsAndDoesNotProjectPastKnownBoundary() {
+        val utc = TimeZone.getTimeZone("UTC")
+        fun date(year: Int, month: Int, day: Int) = GregorianCalendar(utc).apply {
+            clear()
+            set(year, month - 1, day)
+        }.timeInMillis
+        val purchased = date(2028, 1, 31)
+        val estimate = PremiumPlan.MONTHLY.estimateFirstBoundary(purchased, utc)
+        assertEquals(date(2028, 2, 29), estimate)
+        val active = PremiumPurchase("reference", PremiumPlan.MONTHLY, purchased, estimate)
+        assertEquals(estimate, active.futureBoundary(purchased))
+        assertNull(active.futureBoundary(date(2028, 2, 29)))
+        assertNull(PremiumPlan.MONTHLY.estimateFirstBoundary(0L, utc))
+    }
+
+    @Test fun suggestionRequiresKnownWeeklyPlanInsideLastTwoDays() {
+        val day = AdFreePass.DAY_MILLIS
+        val weekly = PremiumPurchase("reference", PremiumPlan.WEEKLY, day, 8 * day)
+        assertFalse(weekly.inWeeklyUpgradeWindow(6 * day - 1))
+        assertTrue(weekly.inWeeklyUpgradeWindow(6 * day))
+        assertTrue(weekly.inWeeklyUpgradeWindow(8 * day - 1))
+        assertFalse(weekly.inWeeklyUpgradeWindow(8 * day))
+        assertFalse(weekly.copy(plan = null).inWeeklyUpgradeWindow(7 * day))
+        assertFalse(weekly.copy(estimatedBoundary = null).inWeeklyUpgradeWindow(7 * day))
     }
 }
