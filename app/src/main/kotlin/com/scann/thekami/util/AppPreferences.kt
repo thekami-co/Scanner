@@ -2,7 +2,11 @@ package com.scann.thekami.util
 
 import android.content.Context
 import android.os.Build
+import com.scann.thekami.model.PendingPremiumPlan
+import com.scann.thekami.model.PremiumPlan
+import com.scann.thekami.model.PremiumPurchase
 import com.scann.thekami.ui.theme.AppTheme
+import org.json.JSONObject
 
 data class AppSettings(
     val floatingNav: Boolean = false,
@@ -18,6 +22,9 @@ object AppPreferences {
     private const val KEY_ANIMATIONS = "animations"
     private const val KEY_THEME = "theme"
     private const val KEY_LAST_KNOWN_SUBSCRIBED = "last_known_remove_ads_subscription"
+    private const val KEY_PREMIUM_PURCHASE = "premium_purchase_details"
+    private const val KEY_PREMIUM_PENDING_PLAN = "premium_pending_plan"
+    private const val KEY_PREMIUM_DISMISSED = "premium_weekly_suggestion_dismissed"
 
     private const val KEY_FIRST_OPEN = "rating_first_open"
     private const val KEY_SCAN_COUNT = "rating_scan_count"
@@ -42,9 +49,46 @@ object AppPreferences {
     internal fun lastKnownSubscribed(context: Context): Boolean =
         prefs(context).getBoolean(KEY_LAST_KNOWN_SUBSCRIBED, false)
 
-    internal fun saveLastKnownSubscribed(context: Context, subscribed: Boolean) {
-        prefs(context).edit().putBoolean(KEY_LAST_KNOWN_SUBSCRIBED, subscribed).apply()
+    internal fun loadPremiumPurchase(context: Context): PremiumPurchase? = readPremiumJson(context, KEY_PREMIUM_PURCHASE)?.let {
+        val reference = it.optString("reference").takeIf(String::isNotBlank) ?: return@let null
+        PremiumPurchase(reference, PremiumPlan.fromBasePlanId(it.optString("plan")),
+            it.optLong("purchasedAt").takeIf { date -> date > 0L },
+            it.optLong("estimate").takeIf { date -> date > 0L }, it.optBoolean("willRenew"))
     }
+
+    internal fun savePremiumEntitlement(context: Context, subscribed: Boolean, purchase: PremiumPurchase?) {
+        val details = purchase?.let {
+            JSONObject().put("reference", it.reference).put("plan", it.plan?.basePlanId)
+                .put("purchasedAt", it.purchasedAt ?: 0L).put("estimate", it.estimatedBoundary ?: 0L)
+                .put("willRenew", it.willRenew).toString()
+        }
+        prefs(context).edit().putBoolean(KEY_LAST_KNOWN_SUBSCRIBED, subscribed)
+            .putString(KEY_PREMIUM_PURCHASE, details).apply()
+    }
+
+    internal fun loadPendingPremiumPlan(context: Context): PendingPremiumPlan? = readPremiumJson(context, KEY_PREMIUM_PENDING_PLAN)?.let {
+        val reference = it.optString("reference").takeIf(String::isNotBlank) ?: return@let null
+        val plan = PremiumPlan.fromBasePlanId(it.optString("plan")) ?: return@let null
+        PendingPremiumPlan(reference, plan, it.optBoolean("replacement"))
+    }
+
+    internal fun savePendingPremiumPlan(context: Context, pending: PendingPremiumPlan?) {
+        val details = pending?.let {
+            JSONObject().put("reference", it.reference).put("plan", it.plan.basePlanId)
+                .put("replacement", it.replacement).toString()
+        }
+        prefs(context).edit().putString(KEY_PREMIUM_PENDING_PLAN, details).apply()
+    }
+
+    internal fun dismissedPremiumSuggestion(context: Context): String? =
+        prefs(context).getString(KEY_PREMIUM_DISMISSED, null)
+
+    internal fun dismissPremiumSuggestion(context: Context, reference: String) {
+        prefs(context).edit().putString(KEY_PREMIUM_DISMISSED, reference).apply()
+    }
+
+    private fun readPremiumJson(context: Context, key: String): JSONObject? =
+        prefs(context).getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     fun load(context: Context): AppSettings {
         val prefs = prefs(context)

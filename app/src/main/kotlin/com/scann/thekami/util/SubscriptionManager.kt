@@ -16,28 +16,39 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import com.scann.thekami.model.AdEntitlement
-import com.scann.thekami.model.PrepaidPlan
+import com.scann.thekami.model.PendingPremiumPlan
+import com.scann.thekami.model.PremiumPlan
+import com.scann.thekami.model.PremiumPurchase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.security.MessageDigest
 
 internal data class SubscriptionState(
     val entitlement: AdEntitlement = AdEntitlement(),
+    val purchase: PremiumPurchase? = null,
+    val canSwitchWeekly: Boolean = false,
+    val dismissedSuggestion: String? = null,
     val initialCheckComplete: Boolean = false,
     val checkingOwnership: Boolean = false,
     val ownershipError: Boolean = false,
     val loadingOffers: Boolean = false,
-    val prices: Map<PrepaidPlan, String> = emptyMap(),
+    val prices: Map<PremiumPlan, String> = emptyMap(),
     val offersError: Boolean = false,
     val checkoutInProgress: Boolean = false,
     val checkoutError: String? = null,
     val acknowledgementError: Boolean = false
-)
+) {
+    fun showWeeklySuggestion(now: Long): Boolean = entitlement.subscribed && !entitlement.pending &&
+        canSwitchWeekly && !ownershipError && purchase?.inWeeklyUpgradeWindow(now) == true &&
+        purchase.reference != dismissedSuggestion
+}
 
 /** One Play connection and one entitlement for the process. Entry points and state are main-thread confined. */
 internal object SubscriptionManager {
     const val PRODUCT_ID = "remove_ads"
 
     private data class Offer(val product: ProductDetails, val token: String, val price: String)
+    private data class Checkout(val plan: PremiumPlan, val oldToken: String?)
 
     private val main = Handler(Looper.getMainLooper())
     private val mutableState = MutableStateFlow(SubscriptionState())
@@ -51,7 +62,9 @@ internal object SubscriptionManager {
     private var queryingOwnership = false
     private var queryingOffers = false
     private var ownershipRevision = 0
-    private var offers: Map<PrepaidPlan, Offer> = emptyMap()
+    private var offers: Map<PremiumPlan, Offer> = emptyMap()
+    private var checkout: Checkout? = null
+    private var activeToken: String? = null
     private val acknowledging = mutableSetOf<String>()
     private val failedAcknowledgements = mutableSetOf<String>()
     private val scheduledAcknowledgementRetry = mutableSetOf<String>()
@@ -59,7 +72,12 @@ internal object SubscriptionManager {
     fun initialize(context: Context) {
         if (::client.isInitialized) return
         app = context.applicationContext
-        mutableState.value = SubscriptionState(entitlement = AdEntitlement(AppPreferences.lastKnownSubscribed(app)))
+        val cached = AppPreferences.lastKnownSubscribed(app)
+        mutableState.value = SubscriptionState(
+            entitlement = AdEntitlement(cached),
+            purchase = if (cached) AppPreferences.loadPremiumPurchase(app) else null,
+            dismissedSuggestion = AppPreferences.dismissedPremiumSuggestion(app)
+        )
         client = BillingClient.newBuilder(app)
             .setListener { result, purchases -> main.post { onPurchaseUpdate(result, purchases.orEmpty()) } }
             .enablePendingPurchases(
@@ -93,19 +111,46 @@ internal object SubscriptionManager {
         connectAndDrain()
     }
 
-    fun buy(activity: Activity, plan: PrepaidPlan) {
+    fun buy(activity: Activity, plan: PremiumPlan) = launchCheckout(activity, plan, replacement = false)
+
+    fun switchWeeklyToMonthly(activity: Activity) = launchCheckout(activity, PremiumPlan.MONTHLY, replacement = true)
+
+    fun dismissWeeklySuggestion() {
+        val reference = state.value.purchase?.reference ?: return
+        AppPreferences.dismissPremiumSuggestion(app, reference)
+        mutableState.value = state.value.copy(dismissedSuggestion = reference)
+    }
+
+    private fun launchCheckout(activity: Activity, plan: PremiumPlan, replacement: Boolean) {
         val current = state.value
         val offer = offers[plan] ?: return
         if (activity.isFinishing || activity.isDestroyed || !current.initialCheckComplete ||
             current.checkingOwnership || current.ownershipError ||
-            current.entitlement.subscribed || current.entitlement.pending || current.checkoutInProgress) return
+            current.entitlement.pending || current.checkoutInProgress) return
+        val oldToken = if (replacement) {
+            if (!current.showWeeklySuggestion(System.currentTimeMillis())) return
+            activeToken ?: return
+        } else {
+            if (current.entitlement.subscribed) return
+            null
+        }
         if (!client.isReady) {
             mutableState.value = current.copy(checkoutError = "Google Play disconnected. Try again.")
             return
         }
         val item = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(offer.product).setOfferToken(offer.token).build()
-        val params = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(item)).build()
+        val builder = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(item))
+        if (oldToken != null) {
+            builder.setSubscriptionUpdateParams(
+                BillingFlowParams.SubscriptionUpdateParams.newBuilder().setOldPurchaseToken(oldToken)
+                    // Same-product prepaid → auto-renewing: charge at the next renewal.
+                    .setSubscriptionReplacementMode(BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.WITHOUT_PRORATION)
+                    .build()
+            )
+        }
+        val params = builder.build()
+        checkout = Checkout(plan, oldToken)
         mutableState.value = current.copy(checkoutInProgress = true, checkoutError = null)
         val result = client.launchBillingFlow(activity, params)
         if (result.responseCode != BillingResponseCode.OK) onPurchaseUpdate(result, emptyList())
@@ -173,7 +218,7 @@ internal object SubscriptionManager {
                     queryingOffers = false
                     val matched = details.productDetailsList.singleOrNull { it.productId == PRODUCT_ID }
                     offers = if (result.responseCode == BillingResponseCode.OK && matched != null) {
-                        prepaidOffers(matched)
+                        premiumOffers(matched)
                     } else emptyMap()
                     mutableState.value = state.value.copy(
                         loadingOffers = false, prices = offers.mapValues { it.value.price }, offersError = offers.isEmpty()
@@ -183,17 +228,21 @@ internal object SubscriptionManager {
         }
     }
 
-    private fun prepaidOffers(product: ProductDetails): Map<PrepaidPlan, Offer> =
+    private fun premiumOffers(product: ProductDetails): Map<PremiumPlan, Offer> =
         product.subscriptionOfferDetails.orEmpty().mapNotNull { offer ->
-            val plan = PrepaidPlan.entries.firstOrNull { it.basePlanId == offer.basePlanId } ?: return@mapNotNull null
+            val plan = PremiumPlan.offers.firstOrNull { it.basePlanId == offer.basePlanId } ?: return@mapNotNull null
             val phase = offer.pricingPhases.pricingPhaseList.singleOrNull() ?: return@mapNotNull null
-            if (offer.offerId != null || phase.recurrenceMode != ProductDetails.RecurrenceMode.NON_RECURRING ||
+            val expectedMode = if (plan.autoRenewing) ProductDetails.RecurrenceMode.INFINITE_RECURRING
+                else ProductDetails.RecurrenceMode.NON_RECURRING
+            if (offer.offerId != null || phase.recurrenceMode != expectedMode ||
                 !plan.matchesPeriod(phase.billingPeriod) || phase.formattedPrice.isBlank() || offer.offerToken.isBlank()
             ) return@mapNotNull null
             plan to Offer(product, offer.offerToken, phase.formattedPrice)
         }.toMap()
 
     private fun onPurchaseUpdate(result: BillingResult, purchases: List<Purchase>) {
+        val completedCheckout = checkout
+        checkout = null
         val error = when (result.responseCode) {
             BillingResponseCode.OK, BillingResponseCode.USER_CANCELED, BillingResponseCode.ITEM_ALREADY_OWNED -> null
             else -> "Google Play couldn’t complete checkout. Try again."
@@ -201,7 +250,13 @@ internal object SubscriptionManager {
         mutableState.value = state.value.copy(checkoutInProgress = false, checkoutError = error)
         if (result.responseCode == BillingResponseCode.OK) {
             val update = purchases.removeAdsPurchases()
-            updateEntitlement(state.value.entitlement.mergeUpdate(update.entitlement()))
+            if (completedCheckout != null) linkCheckout(completedCheckout, update)
+            val entitlement = state.value.entitlement.mergeUpdate(update.entitlement())
+            val purchased = update.activePurchase()
+            if (purchased != null && referenceOf(purchased.purchaseToken) != state.value.purchase?.reference) {
+                activeToken = null // Wait for a full ownership query before permitting another switch.
+            }
+            updateEntitlement(entitlement, purchased?.let(::purchaseDetails) ?: state.value.purchase)
             acknowledge(update)
         }
         if (result.responseCode == BillingResponseCode.OK || result.responseCode == BillingResponseCode.ITEM_ALREADY_OWNED) {
@@ -212,7 +267,10 @@ internal object SubscriptionManager {
 
     private fun completeOwnershipQuery(purchases: List<Purchase>?) {
         val owned = purchases?.removeAdsPurchases()
-        updateEntitlement(state.value.entitlement.reconcile(owned?.entitlement()))
+        val entitlement = state.value.entitlement.reconcile(owned?.entitlement())
+        val purchased = owned?.activePurchase()
+        if (owned != null) activeToken = purchased?.purchaseToken?.takeIf(String::isNotBlank)
+        updateEntitlement(entitlement, if (owned == null) state.value.purchase else purchased?.let(::purchaseDetails))
         if (owned != null) {
             val unacknowledged = owned.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isAcknowledged }
                 .map { it.purchaseToken }.toSet()
@@ -221,17 +279,53 @@ internal object SubscriptionManager {
         }
         mutableState.value = state.value.copy(
             initialCheckComplete = true, checkingOwnership = false, ownershipError = owned == null,
+            canSwitchWeekly = owned != null && activeToken != null && state.value.purchase?.plan == PremiumPlan.WEEKLY,
             acknowledgementError = failedAcknowledgements.isNotEmpty()
         )
         if (owned != null) acknowledge(owned)
     }
 
-    private fun updateEntitlement(entitlement: AdEntitlement) {
-        if (entitlement.subscribed != state.value.entitlement.subscribed) {
-            AppPreferences.saveLastKnownSubscribed(app, entitlement.subscribed)
+    private fun updateEntitlement(entitlement: AdEntitlement, purchase: PremiumPurchase?) {
+        if (entitlement.subscribed != state.value.entitlement.subscribed || purchase != state.value.purchase) {
+            AppPreferences.savePremiumEntitlement(app, entitlement.subscribed, purchase)
         }
-        mutableState.value = state.value.copy(entitlement = entitlement)
+        mutableState.value = state.value.copy(entitlement = entitlement, purchase = purchase,
+            canSwitchWeekly = state.value.canSwitchWeekly && activeToken != null && purchase?.plan == PremiumPlan.WEEKLY)
     }
+
+    private fun linkCheckout(checkout: Checkout, purchases: List<Purchase>) {
+        // Attribute a plan only to a token supplied by the checkout callback, never to an
+        // arbitrary restore. Pending upgrades can be attached to the original receipt.
+        val newTokens = purchases.flatMap { purchase ->
+            val pending = purchase.pendingPurchaseUpdate?.takeIf { PRODUCT_ID in it.products }?.purchaseToken
+            listOfNotNull(purchase.purchaseToken.takeIf {
+                it != checkout.oldToken && (purchase.purchaseState == Purchase.PurchaseState.PURCHASED ||
+                    purchase.purchaseState == Purchase.PurchaseState.PENDING)
+            }, pending)
+        }.filter { it.isNotBlank() && it != checkout.oldToken }.distinct()
+        val reference = newTokens.singleOrNull()?.let(::referenceOf) ?: return
+        AppPreferences.savePendingPremiumPlan(app, PendingPremiumPlan(reference, checkout.plan, checkout.oldToken != null))
+    }
+
+    private fun purchaseDetails(purchase: Purchase): PremiumPurchase {
+        val reference = referenceOf(purchase.purchaseToken)
+        val saved = state.value.purchase?.takeIf { it.reference == reference }
+        val matched = AppPreferences.loadPendingPremiumPlan(app)?.takeIf { it.reference == reference }
+        val date = purchase.purchaseTime.takeIf { it > 0 }
+        val plan = matched?.plan ?: saved?.plan
+        val estimate = if (saved?.plan != null) saved.estimatedBoundary else if (matched != null) {
+            // Replacement timing is set by Play, not inferred from the new receipt's date.
+            if (!matched.replacement && date != null) plan?.estimateFirstBoundary(date) else null
+        } else saved?.estimatedBoundary
+        return PremiumPurchase(reference, plan, date ?: saved?.purchasedAt, estimate, purchase.isAutoRenewing)
+    }
+
+    private fun List<Purchase>.activePurchase(): Purchase? =
+        filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }.maxByOrNull { it.purchaseTime }
+
+    private fun referenceOf(token: String): String = android.util.Base64.encodeToString(
+        MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8)), android.util.Base64.NO_WRAP
+    )
 
     private fun acknowledge(purchases: List<Purchase>) {
         purchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED && !it.isAcknowledged }.forEach { purchase ->
