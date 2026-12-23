@@ -12,11 +12,3 @@ internal data class AdEntitlement(val subscribed: Boolean = false, val pending: 
         pending = pending || update.pending
     )
 }
-
-internal enum class PrepaidPlan(val basePlanId: String, val label: String, private val period: String) {
-    WEEKLY("weekly", "7 days", "P1W"),
-    MONTHLY("monthly", "1 month", "P1M"),
-    YEARLY("yearly", "1 year", "P1Y");
-
-    fun matchesPeriod(value: String): Boolean = value == period || this == WEEKLY && value == "P7D"
-}
