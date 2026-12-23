@@ -6,9 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -22,13 +20,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -36,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import com.scann.thekami.R
 import com.scann.thekami.model.AdFreePass
 import com.scann.thekami.model.PremiumPlan
-import com.scann.thekami.ui.components.LocalAnimationsEnabled
 import com.scann.thekami.util.AppPreferences
 import com.scann.thekami.util.SubscriptionManager
 import com.scann.thekami.util.SubscriptionState
@@ -155,12 +150,6 @@ internal fun RemoveAdsScreen(
     }, bottomBar = {
         if (showOffers) {
             PremiumCheckout(
-                label = if (price == null) "Continue in Google Play" else "Get ${selectedPlan.label} for $price",
-                terms = when {
-                    price == null -> "Pricing is provided by Google Play."
-                    selectedPlan.autoRenewing -> "Renews automatically. Cancel anytime in Google Play."
-                    else -> "Pay once. Does not renew automatically."
-                },
                 enabled = safeToBuy && price != null,
                 onBuy = { onBuy(selectedPlan) }
             )
@@ -180,8 +169,11 @@ internal fun RemoveAdsScreen(
                         Text("Check payment status")
                     }
                 } else {
-                    Text("Scan and create without ads.", style = MaterialTheme.typography.bodyLarge)
-                    PremiumBenefits()
+                    Text(
+                        "Choose your plan",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.semantics { heading() }
+                    )
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PremiumPlan.offers.forEach { plan ->
                             val planPrice = state.prices[plan]
@@ -223,33 +215,19 @@ internal fun RemoveAdsScreen(
 }
 
 @Composable
-private fun PremiumBenefits() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(
-            R.drawable.hgi_check_circle to "No ads on app open",
-            R.drawable.hgi_scan to "No ads after scanning",
-            R.drawable.hgi_qr_create to "No ads after creating a code"
-        ).forEach { (icon, text) ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.primary)
-                Text(text, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PremiumCheckout(label: String, terms: String, enabled: Boolean, onBuy: () -> Unit) {
+private fun PremiumCheckout(enabled: Boolean, onBuy: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             HorizontalDivider()
             Column(Modifier.widthIn(max = 496.dp).fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = onBuy, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(label, textAlign = TextAlign.Center)
+                    Icon(painterResource(R.drawable.ic_google_play), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Continue with Google Play", textAlign = TextAlign.Center)
                 }
-                Text(terms, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+                Text("Review payment details before confirming.", style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -297,55 +275,68 @@ private fun PremiumStatus(state: SubscriptionState, now: Long, onManage: () -> U
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlanCard(plan: PremiumPlan, priceLabel: String?, loading: Boolean, selected: Boolean,
                      enabled: Boolean, onSelect: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val motion = LocalAnimationsEnabled.current
-    val cornerProgress by animateFloatAsState(if (selected) 1f else 0f,
-        animationSpec = if (motion) tween(180) else snap(), label = "Plan viewfinder")
+    val name = when (plan) {
+        PremiumPlan.WEEKLY -> "Weekly"
+        PremiumPlan.MONTHLY, PremiumPlan.LEGACY_MONTHLY -> "Monthly"
+        PremiumPlan.YEARLY, PremiumPlan.LEGACY_YEARLY -> "Yearly"
+    }
+    val terms = when {
+        plan == PremiumPlan.WEEKLY -> "One-time payment. After 7 days, buy a plan again to stay ad-free."
+        plan == PremiumPlan.MONTHLY -> "Renews automatically. Google Play charges you every month. Cancel anytime in Google Play."
+        plan == PremiumPlan.YEARLY -> "Renews automatically. Google Play charges you every year. Cancel anytime in Google Play."
+        else -> "One-time payment. Does not renew automatically."
+    }
+    val highlight = selected && priceLabel != null
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = colors.surfaceContainer
+        color = if (highlight) colors.surfaceContainerHigh else colors.surfaceContainer,
+        border = if (highlight) BorderStroke(1.dp, colors.primary.copy(alpha = 0.65f)) else null
     ) {
         Column(
             Modifier.selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
                 .heightIn(min = 48.dp)
-                .drawWithContent {
-                    drawContent()
-                    val progress = cornerProgress
-                    if (progress <= 0f) return@drawWithContent
-                    val inset = (4 + 4 * (1 - progress)).dp.toPx()
-                    val length = (8 + 8 * progress).dp.toPx()
-                    val tint = colors.primary.copy(alpha = progress)
-                    val stroke = 2.dp.toPx()
-                    repeat(4) { index ->
-                        val left = index % 2 == 0
-                        val top = index < 2
-                        val x = if (left) inset else size.width - inset
-                        val y = if (top) inset else size.height - inset
-                        drawLine(tint, Offset(x, y), Offset(x + if (left) length else -length, y), stroke, StrokeCap.Round)
-                        drawLine(tint, Offset(x, y), Offset(x, y + if (top) length else -length), stroke, StrokeCap.Round)
-                    }
-                }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(0.58f)) {
-                    Text(plan.label, style = MaterialTheme.typography.titleMedium)
-                    if (plan == PremiumPlan.MONTHLY) Text("Recommended", style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(0.6f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(name, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(plan.label, modifier = Modifier.align(Alignment.CenterVertically),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        if (plan == PremiumPlan.MONTHLY) {
+                            Surface(
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.secondaryContainer,
+                                contentColor = colors.onSecondaryContainer
+                            ) {
+                                Text("Recommended", modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                 }
-                Text(priceLabel ?: if (loading) "Loading…" else "Unavailable", Modifier.weight(0.42f),
-                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+                Text(
+                    priceLabel ?: if (loading) "Loading…" else "Unavailable",
+                    modifier = Modifier.weight(0.4f),
+                    style = if (priceLabel != null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
+                    color = if (priceLabel != null) colors.onSurface else colors.onSurfaceVariant,
+                    textAlign = TextAlign.End
+                )
             }
-            if (selected && priceLabel != null) {
-                val cadence = if (plan == PremiumPlan.MONTHLY) "month" else "year"
-                val terms = if (plan.autoRenewing) "$priceLabel every $cadence. Renews automatically. Cancel anytime in Google Play."
-                    else "$priceLabel once for 7 days. Does not renew automatically."
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(if (plan == PremiumPlan.WEEKLY) "Ad-free Scann for 7 days" else "Ad-free Scann",
+                    style = MaterialTheme.typography.bodyMedium)
                 Text(terms, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
